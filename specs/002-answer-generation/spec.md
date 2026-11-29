@@ -99,6 +99,13 @@ message*: "Lo siento, no tengo esa información. ¿Quieres que pase tu consulta 
 
 - R12. WHEN a validated answer contains a euro amount, the system SHALL append the fixed price
   notice "Los precios son «desde» y pueden variar tras una valoración previa en la clínica."
+  - **Change (human, 2026-11-29): in flow B the price notice now reads «Los precios indicados son
+    orientativos y pueden variar tras una valoración en la clínica.»** It works with one or several
+    prices, and is still appended only when the answer holds a euro amount. Only `PRICE_NOTICE` in
+    B's «Validar y componer» changes; the paused Python code keeps the old text. The answer eval
+    (SPEC-011) does not depend on either text (no rule, `fact` or € figure comes from them). Tested
+    on B's draft with only its trigger pinned (execution 506: `answered`, TAR-001, «60 €» and the
+    new notice).
 - R13. WHEN any fragment cited by a validated answer has `ejemplo: true`, the system SHALL append
   the fixed notice "Aviso: esta información es de ejemplo y no corresponde a datos reales de
   LifeCenter."
