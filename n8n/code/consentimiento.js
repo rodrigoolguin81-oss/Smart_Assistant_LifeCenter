@@ -2,7 +2,8 @@
 // Paste-ready: the n8n Code nodes "Clasificar" and "Decidir" of lifecenter-telegram-demo carry this
 // exact code followed only by their input/output wiring (C23). No require, no network, no state.
 
-// --- Configuration (C22). Change the version whenever CONSENT_NOTICE changes: everyone is asked again.
+// --- Configuration (C22). Change the version whenever what the user accepts changes (CONSENT_NOTICE, or
+// what FIRST_NOTICE says is done with the data): everyone is asked again. C28 kept it at '1'.
 const CONSENT_TEXT_VERSION = '1';
 
 // --- Fixed texts (spec "Fixed texts", approved by the human 2026-11-21) ---
@@ -12,6 +13,12 @@ const CONSENT_NOTICE =
   'Google), y guardo el recorrido de cada consulta, sin tus datos, durante 30 días. Si me cuentas un ' +
   'síntoma te daré siempre el teléfono de la clínica. Esto es una demostración: no escribas datos ' +
   'reales. ¿Aceptas?';
+// C28 (human, 2026-11-29): the first layer, shown whenever consent is asked for; /privacidad keeps
+// CONSENT_NOTICE. Same processing, so the same CONSENT_TEXT_VERSION.
+const FIRST_NOTICE =
+  '¡Hola! Soy el asistente de LifeCenter. Te ayudo con precios, horarios y citas. Para responderte ' +
+  'quito tus datos personales y envío la consulta a una IA externa (Gemini, de Google). Tienes todos ' +
+  'los detalles en /privacidad. ¿Aceptas que trate tu consulta?';
 const ACCEPTED_TEXT = 'Gracias. Ya puedes escribirme tu consulta.';
 const REJECTED_TEXT =
   'De acuerdo, no procesaré tus consultas. Puedes llamar a recepción. Si cambias de opinión, escribe /privacidad.';
@@ -168,7 +175,7 @@ function formatDate(decidedAt) {
 // handoff of this patient waits for the text for reception (from the consent lookup).
 function decide({ route, urgency, consent, lookupFailed, question = null, handoffAwaiting = false }) {
   const reply = (text, keyboard) => ({ action: 'reply', text, keyboard });
-  const notice = reply(CONSENT_NOTICE, 'consent');
+  const notice = reply(FIRST_NOTICE, 'consent'); // C28
   const inForce = !lookupFailed && isConsentInForce(consent);
   const kind = route && route.kind;
 

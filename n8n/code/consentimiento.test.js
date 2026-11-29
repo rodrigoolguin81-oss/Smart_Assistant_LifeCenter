@@ -16,6 +16,11 @@ const SPEC_NOTICE =
   'Google), y guardo el recorrido de cada consulta, sin tus datos, durante 30 días. Si me cuentas un ' +
   'síntoma te daré siempre el teléfono de la clínica. Esto es una demostración: no escribas datos ' +
   'reales. ¿Aceptas?';
+// SPEC-006 C28 (human, 2026-11-29): the shorter first-contact notice, a first layer of CONSENT_NOTICE.
+const SPEC_FIRST_NOTICE =
+  '¡Hola! Soy el asistente de LifeCenter. Te ayudo con precios, horarios y citas. Para responderte ' +
+  'quito tus datos personales y envío la consulta a una IA externa (Gemini, de Google). Tienes todos ' +
+  'los detalles en /privacidad. ¿Aceptas que trate tu consulta?';
 const SPEC_ACCEPTED = 'Gracias. Ya puedes escribirme tu consulta.';
 const SPEC_REJECTED =
   'De acuerdo, no procesaré tus consultas. Puedes llamar a recepción. Si cambias de opinión, escribe /privacidad.';
@@ -29,7 +34,7 @@ const SPEC_TEXT_ONLY = 'Solo puedo leer mensajes de texto. ¿Me escribes tu cons
 // --- Load the paste-ready source the same way n8n runs it: as a plain script body. ---
 // Line endings normalized to LF: a Windows checkout (core.autocrlf) must still match the node code.
 const source = fs.readFileSync(SOURCE_PATH, 'utf8').replace(/\r\n/g, '\n');
-const EXPORTED = ['CONSENT_TEXT_VERSION', 'CONSENT_NOTICE', 'ACCEPTED_TEXT', 'REJECTED_TEXT', 'REVOKED_TEXT',
+const EXPORTED = ['CONSENT_TEXT_VERSION', 'CONSENT_NOTICE', 'FIRST_NOTICE', 'ACCEPTED_TEXT', 'REJECTED_TEXT', 'REVOKED_TEXT',
   'STATUS_ACCEPTED', 'STATUS_NONE', 'ERROR_TEXT', 'TEXT_ONLY_TEXT', 'BUTTON_LABELS', 'CALLBACK_HANDOFF',
   'CALLBACK_WITHDRAW', 'callbackAccept', 'callbackReject', 'parseCommand', 'parseCallback', 'classifyUpdate',
   'isConsentInForce', 'formatDate', 'decide', 'HANDOFF_NO_CONSENT_TEXT', 'COMPLAINT_NO_CONSENT_TEXT', 'detectComplaintPhrase'];
@@ -58,6 +63,7 @@ const OLD = '0';
 check('text version', () => eq(M.CONSENT_TEXT_VERSION, V, 'CONSENT_TEXT_VERSION'));
 check('fixed texts', () => {
   eq(M.CONSENT_NOTICE, SPEC_NOTICE, 'CONSENT_NOTICE');
+  eq(M.FIRST_NOTICE, SPEC_FIRST_NOTICE, 'FIRST_NOTICE');
   eq(M.ACCEPTED_TEXT, SPEC_ACCEPTED, 'ACCEPTED_TEXT');
   eq(M.REJECTED_TEXT, SPEC_REJECTED, 'REJECTED_TEXT');
   eq(M.REVOKED_TEXT, SPEC_REVOKED, 'REVOKED_TEXT');
@@ -163,7 +169,8 @@ const URGENT = { text: 'TEXTO DE URGENCIA', handoff: true, reason: 'urgency', ur
 const SEVERE = { text: 'TEXTO GRAVE', handoff: true, reason: 'urgency', urgency_level: 'severe', matched: ['y'] };
 const NONE = { question: 'pregunta', urgency_level: 'none' };
 const reply = (text, keyboard) => ({ action: 'reply', text, keyboard });
-const NOTICE = reply(SPEC_NOTICE, 'consent');
+// C28: every «notice» reply without consent is the first layer; /privacidad keeps the full notice.
+const NOTICE = reply(SPEC_FIRST_NOTICE, 'consent');
 const STATUS_OK = reply(`${SPEC_NOTICE}\n\n${SPEC_STATUS_ACCEPTED.replace('{fecha}', '21/11/2026')}`, 'withdraw');
 const STATUS_NO = reply(`${SPEC_NOTICE}\n\n${SPEC_STATUS_NONE}`, 'consent');
 const ERROR = reply(SPEC_ERROR, 'handoff');
@@ -220,6 +227,7 @@ check('decide: a group update never reaches decide (SPEC-010 RH12)', () => {
 check('decide: urgency reply never carries the notice (C2)', () => {
   const r = requireFn('decide')({ route: route('text'), urgency: URGENT, consent: {} });
   if (String(r.text).includes(SPEC_NOTICE)) throw new Error('urgency reply contains the consent notice');
+  if (String(r.text).includes(SPEC_FIRST_NOTICE)) throw new Error('urgency reply contains the first notice');
 });
 
 // --- SPEC-007 booking routes (plan Step 1; BK1, BK8, BK18) ---
@@ -461,6 +469,19 @@ check('SPEC-010: every new callback fits in 64 bytes', () => {
   for (const d of ['handoff:a', 'handoff:u', 'handoff:p', 'handoff:q', 'hs:q', 'hn', 'rt:u', 'rt:d', 'hc:R-7KQ3']) {
     if (Buffer.byteLength(d) > 64) throw new Error(d);
   }
+});
+
+// --- C28: the first layer points to /privacidad, and /privacidad keeps the full notice ---
+check('C28: first notice is a layer of the full notice, same version', () => {
+  if (!String(M.FIRST_NOTICE).includes('/privacidad')) throw new Error('FIRST_NOTICE does not point to /privacidad');
+  if (M.FIRST_NOTICE === M.CONSENT_NOTICE) throw new Error('FIRST_NOTICE equals CONSENT_NOTICE');
+  eq(M.CONSENT_TEXT_VERSION, '1', 'CONSENT_TEXT_VERSION kept at 1 (C28)');
+  const decide = requireFn('decide');
+  const priv = decide({ route: route('privacidad'), urgency: null, consent: {} });
+  if (!priv.text.startsWith(SPEC_NOTICE)) throw new Error('/privacidad without consent does not show the full notice');
+  if (priv.text.includes(SPEC_FIRST_NOTICE)) throw new Error('/privacidad shows the first notice');
+  const first = decide({ route: route('text'), urgency: null, consent: {} });
+  eq(first, NOTICE, 'first message without consent');
 });
 
 // --- Sync with the exported workflow A (C23, C25) ---

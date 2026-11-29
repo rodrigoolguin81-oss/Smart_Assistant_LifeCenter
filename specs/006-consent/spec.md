@@ -52,7 +52,12 @@ siempre, con o sin consentimiento.
   Google), y guardo el recorrido de cada consulta, sin tus datos, durante 30 días. Si me cuentas un
   síntoma te daré siempre el teléfono de la clínica. Esto es una demostración: no escribas datos
   reales. ¿Aceptas?»
-  Buttons: «Acepto» and «No acepto».
+  Buttons: «Acepto» and «No acepto». Since C28 (2026-11-29) it is shown only in `/privacidad`
+  (C15).
+- `FIRST_NOTICE` (approved by the human, 2026-11-29; C28): «¡Hola! Soy el asistente de
+  LifeCenter. Te ayudo con precios, horarios y citas. Para responderte quito tus datos personales y
+  envío la consulta a una IA externa (Gemini, de Google). Tienes todos los detalles en
+  /privacidad. ¿Aceptas que trate tu consulta?» Buttons: «Acepto» and «No acepto».
 - `ACCEPTED_TEXT` (approved, 2026-11-21): «Gracias. Ya puedes escribirme tu consulta.»
 - `REJECTED_TEXT` (approved, 2026-11-21): «De acuerdo, no procesaré tus consultas. Puedes llamar a
   recepción. Si cambias de opinión, escribe /privacidad.»
@@ -140,6 +145,22 @@ siempre, con o sin consentimiento.
   existing record SHALL stop counting as consent in force, so every user sees the new notice on
   their next message.
 
+### First layer of the notice (human, 2026-11-29)
+
+- C28. WHERE C3–C14 and the later specs (SPEC-007 BK8, SPEC-008 MC10, SPEC-010 RH18) say A
+  replies with `CONSENT_NOTICE` and its buttons, A SHALL reply with `FIRST_NOTICE` and the same
+  buttons «Acepto» / «No acepto» (same `callback_data`). `/privacidad`, and `/start` with consent in
+  force (C15), SHALL keep the full `CONSENT_NOTICE` with its status and buttons, unchanged.
+  `CONSENT_TEXT_VERSION` SHALL stay `'1'`: what is done with the data does not change, and
+  `FIRST_NOTICE` is a first layer that points to the full notice in `/privacidad`. Records accepted
+  before this change stay in force (C22 does not apply).
+  - Decided by the human on 2026-11-29, for the presentation of 2026-11-30, after the agent's
+    advice: the human's first wording (no mention of the external AI and no pointer to
+    `/privacidad`) would have needed a new version, because «Acepto» would then record acceptance
+    of a notice the patient had not seen.
+  - The sentence «Esto es una demostración: no escribas datos reales» is left out of the first
+    layer at the human's request (it is said aloud in the demo); it stays in `CONSENT_NOTICE`.
+
 ### Code and tests (clarifications Q11)
 
 - C23. The consent texts, the version, the parsing of commands and `callback_data`, and the
@@ -206,6 +227,8 @@ the Telegram test (K5, after fixing `Neon main` to point to `main`). See [tasks]
   - Never `DROP` or `TRUNCATE` `consent_key`, nor delete its row.
   - Rotating the key would need a migration and is out of scope.
   - The key was created in main on 2026-11-22 (task K3).
+- **Since C28 the first message does not warn that this is a demo** (human, 2026-11-29): the
+  warning not to write real data is only in `/privacidad`, and is given aloud in the demo.
 - The other limitations are listed in the [clarifications](./clarifications.md), "Known
   limitations".
 
