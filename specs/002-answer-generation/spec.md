@@ -102,6 +102,13 @@ message*: "Lo siento, no tengo esa información. ¿Quieres que pase tu consulta 
 - R13. WHEN any fragment cited by a validated answer has `ejemplo: true`, the system SHALL append
   the fixed notice "Aviso: esta información es de ejemplo y no corresponde a datos reales de
   LifeCenter."
+  - **Change (human, 2026-11-29): flow B no longer appends the R13 notice.** «Validar y componer»
+    in `lifecenter-demo-core` keeps the R12 price notice and drops the example-data notice. In the
+    demo the presenter says it aloud: «los datos de la clínica son de ejemplo». The paused Python
+    code (`app/domain/answering/messages.py` and `tests/domain/test_answer_model.py`) is left as it
+    was; since CHG-001 it does not answer in the demo. The answer eval (SPEC-011) does not depend on
+    this notice (no rule, `fact` or € figure comes from it). Tested on B's draft with only its
+    trigger pinned (execution 502: `answered`, TAR-001, «60 €» and the R12 notice only).
 - The notice texts in R12 and R13 are **provisional, pending CONF-002** (decided by Prince
   Calderon); they are held as constants in one place so they can be replaced without touching the
   logic.
