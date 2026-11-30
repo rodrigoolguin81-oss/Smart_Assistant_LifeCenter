@@ -1,6 +1,6 @@
 [
   {
-    "updatedAt": "2026-11-29T20:19:18.131Z",
+    "updatedAt": "2026-11-30T18:59:36.346Z",
     "createdAt": "2026-11-19T19:25:14.918Z",
     "id": "v7Bxk8HuE4GQ3lBl",
     "name": "lifecenter-demo-core",
@@ -207,7 +207,7 @@
         "parameters": {
           "mode": "runOnceForEachItem",
           "language": "javaScript",
-          "jsCode": "// Port of app/domain/answering/{citations,figures,validation}.py and the notices of messages.py\n// (SPEC-001 R9–R13; CHG-001 D6). Amounts and percentages are integer hundredths (no Decimal).\nconst ABSTENTION_MESSAGE = 'Lo siento, no tengo esa información. ¿Quieres que pase tu consulta a recepción?';\nconst LLM_ERROR_MESSAGE = 'Ahora mismo no puedo responder. ¿Quieres que pase tu consulta a recepción?';\n// SPEC-001 R12 text changed by the human, 2026-11-29 (works with one or several prices).\nconst PRICE_NOTICE = 'Los precios indicados son orientativos y pueden variar tras una valoración en la clínica.';\n// SPEC-001 R13 example-data notice removed from B (human, 2026-11-29): said aloud in the demo.\n\n// --- citations.py ---\nconst CITATION_SRC = String.raw`\\[[^\\s\\[\\]|]+ \\| vigente desde \\d{2}\\/\\d{2}\\/\\d{4}\\]`;\nconst CITATION = new RegExp(CITATION_SRC, 'g');\nconst CITATION_FULL = new RegExp(`^${CITATION_SRC}$`);\nconst BRACKETED = /\\[[^\\[\\]]*\\]/g;\nconst SOURCE_REFERENCE_HINT = /\\||vigente|desde|fuente|\\b[A-Z]{2,}-\\d+\\b/i;\n\nfunction extractCitations(text) {\n  return text.match(CITATION) ?? [];\n}\nfunction malformedCitations(text) {\n  return (text.match(BRACKETED) ?? []).filter(\n    (s) => !CITATION_FULL.test(s) && SOURCE_REFERENCE_HINT.test(s),\n  );\n}\n\n// --- figures.py ---\nconst NUM = String.raw`\\d+(?:[.,]\\d+)*`;\nconst START = String.raw`(?<![\\d.,:\\/])`;\nconst CURRENCY_WORD = String.raw`(?<![A-Za-zÁÉÍÓÚÜÑáéíóúüñ])[Ee][Uu][Rr](?:[Oo][Ss]?)?(?![A-Za-zÁÉÍÓÚÜÑáéíóúüñ])`;\nconst POR_CIENTO = String.raw`[Pp][Oo][Rr]\\s+[Cc][Ii][Ee][Nn][Tt][Oo]\\b`;\nconst HOUR = String.raw`[01]?\\d|2[0-3]`;\nconst FIGURE = new RegExp(\n  String.raw`€\\s*(?<euro_pre>${NUM})` +\n  String.raw`|${START}(?<euro_suf>${NUM})\\s*(?:€|${CURRENCY_WORD})` +\n  String.raw`|${START}(?<pct>${NUM})\\s*(?:%|${POR_CIENTO})` +\n  String.raw`|${START}(?<hh>${HOUR}):(?<mm>[0-5]\\d)(?!\\d)` +\n  String.raw`|${START}(?<h>${HOUR})\\s*h\\b`,\n  'g',\n);\nconst CURRENCY_MENTION = new RegExp(String.raw`€|${CURRENCY_WORD}`, 'g');\n\nfunction parseNumber(raw) {\n  const groups = raw.split(/[.,]/);\n  const head = groups.shift();\n  let decimals = '';\n  if (groups.length && [1, 2].includes(groups[groups.length - 1].length)) decimals = groups.pop();\n  if (groups.some((g) => g.length !== 3)) return null;\n  if (groups.length && head.length > 3) return null;\n  const integer = Number(head + groups.join(''));\n  return integer * 100 + Number(decimals.padEnd(2, '0') || '0');\n}\n\nfunction scan(text) {\n  const out = [];\n  for (const m of text.matchAll(FIGURE)) {\n    const g = m.groups;\n    let figure;\n    if (g.euro_pre || g.euro_suf) {\n      const v = parseNumber(g.euro_pre || g.euro_suf);\n      figure = v === null ? null : `euro:${v}`;\n    } else if (g.pct) {\n      const v = parseNumber(g.pct);\n      figure = v === null ? null : `percent:${v}`;\n    } else if (g.hh) {\n      figure = `time:${Number(g.hh)}:${Number(g.mm)}`;\n    } else {\n      figure = `time:${Number(g.h)}:0`;\n    }\n    out.push({ figure, start: m.index, end: m.index + m[0].length });\n  }\n  return out;\n}\nfunction extractFigures(text) {\n  return scan(text).filter((s) => s.figure !== null).map((s) => s.figure);\n}\nfunction unvalidatableCurrency(text) {\n  const covered = scan(text).filter((s) => s.figure !== null && s.figure.startsWith('euro:'));\n  return [...text.matchAll(CURRENCY_MENTION)]\n    .filter((m) => !covered.some((c) => c.start <= m.index && m.index < c.end))\n    .map((m) => m[0]);\n}\n\n// --- validation.py --- fragments: [{ cita, chunk_text, ejemplo }]\nfunction validateAnswer(text, retrieved) {\n  if (malformedCitations(text).length) return { failure: 'malformed_citation' };\n  const citations = [...new Set(extractCitations(text))];\n  if (!citations.length) return { failure: 'no_citation' };\n  const retrievedCitas = new Set(retrieved.map((f) => f.cita));\n  if (citations.some((c) => !retrievedCitas.has(c))) return { failure: 'unknown_citation' };\n  if (unvalidatableCurrency(text).length) return { failure: 'unvalidatable_currency' };\n  const cited = retrieved.filter((f) => citations.includes(f.cita));\n  const supported = new Set(cited.flatMap((f) => extractFigures(f.chunk_text)));\n  if (extractFigures(text).some((f) => !supported.has(f))) return { failure: 'figure_not_in_source' };\n  return { failure: null, citations, cited };\n}\n\n// --- compose (R9, R11, R12, R13) ---\nfunction compose(rawModelText, fragments) {\n  let parsed = null;\n  try { parsed = JSON.parse(rawModelText); } catch (e) { parsed = null; }\n  if (!parsed || typeof parsed.answerable !== 'boolean' || typeof parsed.answer !== 'string') {\n    return { text: LLM_ERROR_MESSAGE, handoff: true, reason: 'llm_error', error_kind: 'invalid_output' };\n  }\n  if (!parsed.answerable) {\n    return { text: ABSTENTION_MESSAGE, handoff: true, reason: 'model_abstained' };\n  }\n  const result = validateAnswer(parsed.answer, fragments);\n  if (result.failure) {\n    return { text: ABSTENTION_MESSAGE, handoff: true, reason: 'validation_failed', failure: result.failure };\n  }\n  const parts = [parsed.answer.trim()];\n  if (extractFigures(parsed.answer).some((f) => f.startsWith('euro:'))) parts.push(PRICE_NOTICE);\n  // SPEC-007 BK6 (SPEC-001 R14): offer a booking when a cited fragment is a price or a treatment.\n  const offerBooking = result.cited.some((f) => f.tipo === 'tarifa' || f.tipo === 'tratamiento');\n  return { text: parts.join('\\n\\n'), handoff: false, reason: 'answered', citations: result.citations,\n    offer_booking: offerBooking };\n}\n\nconst raw = $json.candidates?.[0]?.content?.parts?.[0]?.text;\nconst fragments = $('Preparar prompt').item.json.fragments ?? [];\nconst out = compose(raw, fragments);\nreturn { json: {\n  ...out,\n  model_answer: raw ?? null,\n  usage: $json.usageMetadata ?? null,\n} };\n"
+          "jsCode": "// Port of app/domain/answering/{citations,figures,validation}.py and the notices of messages.py\n// (SPEC-001 R9–R13; CHG-001 D6). Amounts and percentages are integer hundredths (no Decimal).\nconst ABSTENTION_MESSAGE = 'Lo siento, no tengo esa información. ¿Quieres que pase tu consulta a recepción?';\nconst LLM_ERROR_MESSAGE = 'Ahora mismo no puedo responder. ¿Quieres que pase tu consulta a recepción?';\n// SPEC-001 R12 text changed by the human, 2026-11-29 (works with one or several prices).\nconst PRICE_NOTICE = 'Los precios indicados son orientativos y pueden variar tras una valoración en la clínica.';\n// SPEC-001 R13 example-data notice removed from B (human, 2026-11-29): said aloud in the demo.\n\n// --- citations.py ---\nconst CITATION_SRC = String.raw`\\[[^\\s\\[\\]|]+ \\| vigente desde \\d{2}\\/\\d{2}\\/\\d{4}\\]`;\nconst CITATION = new RegExp(CITATION_SRC, 'g');\nconst CITATION_FULL = new RegExp(`^${CITATION_SRC}$`);\nconst BRACKETED = /\\[[^\\[\\]]*\\]/g;\nconst SOURCE_REFERENCE_HINT = /\\||vigente|desde|fuente|\\b[A-Z]{2,}-\\d+\\b/i;\n\nfunction extractCitations(text) {\n  return text.match(CITATION) ?? [];\n}\nfunction malformedCitations(text) {\n  return (text.match(BRACKETED) ?? []).filter(\n    (s) => !CITATION_FULL.test(s) && SOURCE_REFERENCE_HINT.test(s),\n  );\n}\n\n// --- figures.py ---\nconst NUM = String.raw`\\d+(?:[.,]\\d+)*`;\nconst START = String.raw`(?<![\\d.,:\\/])`;\nconst CURRENCY_WORD = String.raw`(?<![A-Za-zÁÉÍÓÚÜÑáéíóúüñ])[Ee][Uu][Rr](?:[Oo][Ss]?)?(?![A-Za-zÁÉÍÓÚÜÑáéíóúüñ])`;\nconst POR_CIENTO = String.raw`[Pp][Oo][Rr]\\s+[Cc][Ii][Ee][Nn][Tt][Oo]\\b`;\nconst HOUR = String.raw`[01]?\\d|2[0-3]`;\nconst FIGURE = new RegExp(\n  String.raw`€\\s*(?<euro_pre>${NUM})` +\n  String.raw`|${START}(?<euro_suf>${NUM})\\s*(?:€|${CURRENCY_WORD})` +\n  String.raw`|${START}(?<pct>${NUM})\\s*(?:%|${POR_CIENTO})` +\n  String.raw`|${START}(?<hh>${HOUR}):(?<mm>[0-5]\\d)(?!\\d)` +\n  String.raw`|${START}(?<h>${HOUR})\\s*h\\b`,\n  'g',\n);\nconst CURRENCY_MENTION = new RegExp(String.raw`€|${CURRENCY_WORD}`, 'g');\n\nfunction parseNumber(raw) {\n  const groups = raw.split(/[.,]/);\n  const head = groups.shift();\n  let decimals = '';\n  if (groups.length && [1, 2].includes(groups[groups.length - 1].length)) decimals = groups.pop();\n  if (groups.some((g) => g.length !== 3)) return null;\n  if (groups.length && head.length > 3) return null;\n  const integer = Number(head + groups.join(''));\n  return integer * 100 + Number(decimals.padEnd(2, '0') || '0');\n}\n\nfunction scan(text) {\n  const out = [];\n  for (const m of text.matchAll(FIGURE)) {\n    const g = m.groups;\n    let figure;\n    if (g.euro_pre || g.euro_suf) {\n      const v = parseNumber(g.euro_pre || g.euro_suf);\n      figure = v === null ? null : `euro:${v}`;\n    } else if (g.pct) {\n      const v = parseNumber(g.pct);\n      figure = v === null ? null : `percent:${v}`;\n    } else if (g.hh) {\n      figure = `time:${Number(g.hh)}:${Number(g.mm)}`;\n    } else {\n      figure = `time:${Number(g.h)}:0`;\n    }\n    out.push({ figure, start: m.index, end: m.index + m[0].length });\n  }\n  return out;\n}\nfunction extractFigures(text) {\n  return scan(text).filter((s) => s.figure !== null).map((s) => s.figure);\n}\nfunction unvalidatableCurrency(text) {\n  const covered = scan(text).filter((s) => s.figure !== null && s.figure.startsWith('euro:'));\n  return [...text.matchAll(CURRENCY_MENTION)]\n    .filter((m) => !covered.some((c) => c.start <= m.index && m.index < c.end))\n    .map((m) => m[0]);\n}\n\n// --- validation.py --- fragments: [{ cita, chunk_text, ejemplo }]\nfunction validateAnswer(text, retrieved) {\n  if (malformedCitations(text).length) return { failure: 'malformed_citation' };\n  const citations = [...new Set(extractCitations(text))];\n  if (!citations.length) return { failure: 'no_citation' };\n  const retrievedCitas = new Set(retrieved.map((f) => f.cita));\n  if (citations.some((c) => !retrievedCitas.has(c))) return { failure: 'unknown_citation' };\n  if (unvalidatableCurrency(text).length) return { failure: 'unvalidatable_currency' };\n  const cited = retrieved.filter((f) => citations.includes(f.cita));\n  const supported = new Set(cited.flatMap((f) => extractFigures(f.chunk_text)));\n  if (extractFigures(text).some((f) => !supported.has(f))) return { failure: 'figure_not_in_source' };\n  return { failure: null, citations, cited };\n}\n\n// --- SPEC-001 R20 (human, 2026-11-30): what the patient reads of a validated answer. Runs AFTER validation:\n// «[TAR-001 | vigente desde 01/01/2026]» becomes «(vigente desde 01/01/2026)», and a reference with no date\n// goes away with no empty parentheses. The citations returned to A keep the source id; only the text changes.\n// Paste-ready: B's «Validar y componer» carries this exact snippet (checked by cita_visible.test.js). ---\nfunction visibleText(text) {\n  return String(text)\n    .replace(/[ \\t]*\\[[^\\s\\[\\]|]+ \\| (vigente desde \\d{2}\\/\\d{2}\\/\\d{4})\\]/g, ' ($1)')\n    .replace(/(\\(vigente desde \\d{2}\\/\\d{2}\\/\\d{4}\\))(?:[ \\t]*\\1)+/g, '$1')\n    .replace(/[ \\t]*\\[[A-Z]{2,}-\\d+(?:[^\\[\\]]*)?\\]/g, '')\n    .replace(/[ \\t]+([.,;:])/g, '$1')\n    .trim();\n}\n\n// --- compose (R9, R11, R12, R13, R20) ---\nfunction compose(rawModelText, fragments) {\n  let parsed = null;\n  try { parsed = JSON.parse(rawModelText); } catch (e) { parsed = null; }\n  if (!parsed || typeof parsed.answerable !== 'boolean' || typeof parsed.answer !== 'string') {\n    return { text: LLM_ERROR_MESSAGE, handoff: true, reason: 'llm_error', error_kind: 'invalid_output' };\n  }\n  if (!parsed.answerable) {\n    return { text: ABSTENTION_MESSAGE, handoff: true, reason: 'model_abstained' };\n  }\n  const result = validateAnswer(parsed.answer, fragments);\n  if (result.failure) {\n    return { text: ABSTENTION_MESSAGE, handoff: true, reason: 'validation_failed', failure: result.failure };\n  }\n  const parts = [visibleText(parsed.answer.trim())]; // R20: after validation; `citations` keeps the ids\n  if (extractFigures(parsed.answer).some((f) => f.startsWith('euro:'))) parts.push(PRICE_NOTICE);\n  // SPEC-007 BK6 (SPEC-001 R14): offer a booking when a cited fragment is a price or a treatment.\n  const offerBooking = result.cited.some((f) => f.tipo === 'tarifa' || f.tipo === 'tratamiento');\n  return { text: parts.join('\\n\\n'), handoff: false, reason: 'answered', citations: result.citations,\n    offer_booking: offerBooking };\n}\n\nconst raw = $json.candidates?.[0]?.content?.parts?.[0]?.text;\nconst fragments = $('Preparar prompt').item.json.fragments ?? [];\nconst out = compose(raw, fragments);\nreturn { json: {\n  ...out,\n  model_answer: raw ?? null,\n  usage: $json.usageMetadata ?? null,\n} };\n"
         }
       },
       {
@@ -238,6 +238,171 @@
           "mode": "runOnceForEachItem",
           "language": "javaScript",
           "jsCode": "// SPEC-005 P6: return ONLY these fields to the channel workflow (no identifier can leak back).\n// SPEC-007 BK7: offer_booking is always a boolean (urgency, abstention and error give false).\nconst KEEP = ['text', 'handoff', 'reason', 'urgency_level', 'matched', 'failure', 'error_kind',\n  'citations', 'top_score', 'model_answer', 'usage', 'offer_booking'];\nconst out = {};\nfor (const k of KEEP) if ($json[k] !== undefined) out[k] = $json[k];\nout.offer_booking = $json.offer_booking === true;\nreturn { json: out };\n"
+        }
+      },
+      {
+        "id": "366e3587-00dc-4e10-bcc7-896a0d1e8973",
+        "name": "Nota: Recibir pregunta",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          -60,
+          -220
+        ],
+        "parameters": {
+          "content": "Entrada de B. Solo lo llama el flujo A, y recibe únicamente la pregunta ya seudonimizada, sin datos del paciente.",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "1fffbdc1-9aed-4de0-b985-d85e530979e0",
+        "name": "Nota: Detectar urgencia",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          164,
+          -220
+        ],
+        "parameters": {
+          "content": "Busca síntomas con reglas fijas, sin IA. Si los encuentra, prepara el mensaje fijo con el teléfono de la clínica y el 112.",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "cedda994-58ed-4b70-8690-e62a37d39cbe",
+        "name": "Nota: ¿Es urgencia?",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          388,
+          -220
+        ],
+        "parameters": {
+          "content": "Si es una urgencia, responde enseguida con el mensaje fijo, sin buscar en la base de conocimiento ni llamar a Gemini.",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "d5ae045c-275d-4e64-97c9-b5aec4bc12ab",
+        "name": "Nota: Buscar en kb",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          612,
+          226
+        ],
+        "parameters": {
+          "content": "Busca en la base de conocimiento (Neon) los fragmentos que más se parecen a la pregunta. Solo lee, no escribe nada.",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "6f0af664-619d-4235-8ff3-6fa2b8915856",
+        "name": "Nota: ¿Hay contexto?",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          836,
+          226
+        ],
+        "parameters": {
+          "content": "Si ningún fragmento llega al umbral de relevancia, el asistente se abstiene sin llamar a Gemini.",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "5ead267a-58cc-4dbb-9733-193294e4b13d",
+        "name": "Nota: Preparar prompt",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          1060,
+          -220
+        ],
+        "parameters": {
+          "content": "Une la pregunta y los fragmentos encontrados en las instrucciones para Gemini: responder solo con esos fragmentos y citar su fuente.",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "8841ca65-8f0a-4802-8082-8e0646fa0a7d",
+        "name": "Nota: Abstención",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          1060,
+          322
+        ],
+        "parameters": {
+          "content": "Respuesta fija cuando no hay información: «Lo siento, no tengo esa información», y ofrece pasar la consulta a recepción.",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "33f75cfa-b96b-4ca1-bc11-97aacf76d2d2",
+        "name": "Nota: Gemini",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          1284,
+          -220
+        ],
+        "parameters": {
+          "content": "Llama al modelo Gemini de Google. Si falla, lo reintenta una vez; si vuelve a fallar, la respuesta sale por «Error».",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "b14d04b6-dc1a-4504-a9c6-ce1582339cad",
+        "name": "Nota: Validar y componer",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          1508,
+          -336
+        ],
+        "parameters": {
+          "content": "Comprueba que la respuesta cita un fragmento recuperado y que cada precio aparece en él; si no, se abstiene. Si hay precios, añade el aviso de que son orientativos.",
+          "width": 220,
+          "height": 200
+        }
+      },
+      {
+        "id": "afe91e95-6670-4373-8655-c5c48c033c13",
+        "name": "Nota: Error",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          1508,
+          226
+        ],
+        "parameters": {
+          "content": "Mensaje fijo si Gemini no responde: «Ahora mismo no puedo responder», y ofrece pasar la consulta a recepción.",
+          "width": 220,
+          "height": 180
+        }
+      },
+      {
+        "id": "93cca43b-899c-4ed2-97a2-98f358f6c5ad",
+        "name": "Nota: Resultado",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          1732,
+          -220
+        ],
+        "parameters": {
+          "content": "Devuelve a A solo los campos necesarios (texto, motivo, citas…), sin ningún identificador del paciente.",
+          "width": 220,
+          "height": 180
         }
       }
     ],
@@ -389,15 +554,15 @@
       "builderVariant": "mcp"
     },
     "nodeGroups": [],
-    "versionId": "a2e47d41-1bf5-424d-8039-5fed70a747ec",
-    "activeVersionId": "a2e47d41-1bf5-424d-8039-5fed70a747ec",
-    "versionCounter": 5,
+    "versionId": "e29344ad-f2dd-4b50-8e10-ef2b9383407a",
+    "activeVersionId": "e29344ad-f2dd-4b50-8e10-ef2b9383407a",
+    "versionCounter": 7,
     "triggerCount": 0,
     "sourceWorkflowId": null,
     "tags": [],
     "versionMetadata": {
-      "name": "SPEC-001 R12: nuevo texto del aviso de precios",
-      "description": "Validar y componer: PRICE_NOTICE pasa a «Los precios indicados son orientativos y pueden variar tras una valoración en la clínica.» (humano, 2026-11-29). Nada más cambia."
+      "name": "SPEC-001 R20: el paciente no ve el código de la fuente",
+      "description": "Validar y componer: tras validar, la cita visible pasa de «[TAR-001 | vigente desde …]» a «(vigente desde …)». La validación y el campo citations no cambian."
     }
   }
 ]

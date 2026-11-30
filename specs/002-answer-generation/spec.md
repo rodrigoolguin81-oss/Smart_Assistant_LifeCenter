@@ -154,6 +154,24 @@ message*: "Lo siento, no tengo esa información. ¿Quieres que pase tu consulta 
   the generator model (configurable provider and model; the eval refuses to run if they are
   equal), using a binary verdict and an explicit written rubric.
 
+### What the patient reads of a citation (human, 2026-11-30)
+
+- R20. AFTER an answer passes R9–R11, flow B SHALL show the patient each citation without its
+  source id: «… 60 € [TAR-001 | vigente desde 01/01/2026].» becomes «… 60 € (vigente desde
+  01/01/2026).», with the R12 price notice below as before. A reference with no date SHALL leave
+  no empty parentheses; the same date twice in a row is said once.
+  - **The validation does not change:** it still runs on the model's text with the full
+    citation (cited fragment retrieved, every € figure in it).
+  - **The citation is lost for the patient but kept in the data:** the `citations` field B returns
+    to A, and `model_answer`, still carry `[TAR-001 | vigente desde 01/01/2026]`. The answer eval
+    (SPEC-011) reads the ids from `citations`, so its rules and NFR-06 still work
+    (`tests/evals/test_eval_answers.py` has a case with the new text).
+  - The snippet is `n8n/code/cita_visible.js`, tested by `n8n/code/cita_visible.test.js`, which also
+    checks that B's «Validar y componer» carries it. The paused Python code is left as it was.
+  - Tested on B's draft with only its trigger pinned (execution 550: `answered`, `citations` with
+    TAR-001, the patient reads «La limpieza dental con revisión incluida cuesta 60 € (vigente desde
+    01/01/2026).» and the price notice).
+
 ## Acceptance criteria
 
 - [ ] Given a request without the shared-secret header, or with a wrong value, the endpoint

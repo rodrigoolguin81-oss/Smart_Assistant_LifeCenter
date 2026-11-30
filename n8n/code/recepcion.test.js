@@ -13,12 +13,14 @@ const NODE_NAMES = ['Recepción', 'Mensaje del grupo', 'Componer recepción', 'G
 const T = {
   HANDOFF_CONFIRM: '¿Quieres que pase tu consulta a recepción? Te pediré que la escribas en un mensaje; la leerán sin tu nombre ni tu teléfono.',
   HANDOFF_WRITE: 'Escribe en un mensaje lo que quieres que lea recepción. No incluyas datos personales.',
-  HANDOFF_SENT: 'Hecho. He pasado tu consulta a recepción (código {codigo}). Te responderán por aquí en horario de la clínica.',
+  // RH26 (human, 2026-11-30): the patient never sees the reference code; a complaint has its own sentence.
+  HANDOFF_SENT: 'Hecho. He pasado tu consulta a recepción. Te responderán por aquí en horario de la clínica.',
+  COMPLAINT_SENT: 'Hecho. He pasado tu queja a recepción. Te responderán por aquí en horario de la clínica.',
   HANDOFF_CANCELLED: 'De acuerdo, no paso nada a recepción.',
   HANDOFF_FAILED: 'Ahora mismo no puedo pasar tu consulta. Llama a recepción en horario de atención.',
   GROUP_HEADER: '[{codigo}] Motivo: {motivo}',
   GROUP_FOOTER: 'Responde a este mensaje para contestar al paciente.',
-  RECEPTION_REPLY: 'Recepción de LifeCenter ({codigo}): {texto}',
+  RECEPTION_REPLY: 'Recepción de LifeCenter: {texto}',
   HANDOFF_CLOSED: 'Esta consulta ya está cerrada.',
   COMPLAINT_CONFIRM: 'Siento lo ocurrido. ¿Quieres que pase tu queja a recepción? Te pediré que la escribas en un mensaje; la leerán sin tu nombre ni tu teléfono.',
   RATING_THANKS: 'Gracias por tu valoración.',
@@ -93,9 +95,25 @@ check('groupMessage', () => {
 });
 
 // === What the patient gets (RH4, RH9) ===
-check('sentText and receptionReply', () => {
-  eq(requireFn('sentText')('R-7KQ3'), T.HANDOFF_SENT.replace('{codigo}', 'R-7KQ3'), 'sent');
-  eq(requireFn('receptionReply')('R-7KQ3', 'Sí, aceptamos Sanitas.'), 'Recepción de LifeCenter (R-7KQ3): Sí, aceptamos Sanitas.', 'reply');
+check('sentText and receptionReply (RH26: no code for the patient)', () => {
+  eq(requireFn('sentText')('R-7KQ3'), T.HANDOFF_SENT, 'sent, a handoff (R-)');
+  eq(requireFn('sentText')('Q-ABCD'), T.COMPLAINT_SENT, 'sent, a complaint (Q-)');
+  eq(requireFn('receptionReply')('Sí, aceptamos Sanitas.'), 'Recepción de LifeCenter: Sí, aceptamos Sanitas.', 'reply');
+});
+
+// === RH26: no text the patient can read carries a reference code; the group message still does ===
+check('RH26: the patient never sees R-/Q- codes', () => {
+  const CODE = /[RQ]-[A-Z2-9]{4}|\{codigo\}/;
+  const GROUP_ONLY = ['GROUP_HEADER', 'GROUP_FOOTER', 'HANDOFF_CLOSED', 'REPLY_HINT'];
+  for (const [k, v] of Object.entries(M.TEXTS || {})) {
+    if (!GROUP_ONLY.includes(k) && CODE.test(v)) throw new Error(`${k} carries a code: ${v}`);
+  }
+  for (const code of ['R-7KQ3', 'Q-ABCD']) {
+    if (CODE.test(requireFn('sentText')(code))) throw new Error(`sentText(${code}) shows the code`);
+  }
+  if (CODE.test(requireFn('receptionReply')('Sí, aceptamos Sanitas.'))) throw new Error('receptionReply shows a code');
+  const g = requireFn('groupMessage')({ code: 'Q-ABCD', reason: 'q', text: 'x', urgent: false });
+  if (!g.text.startsWith('[Q-ABCD]')) throw new Error('the group message lost its code');
 });
 
 // === Updates from groups (RH9–RH12): only replies to the bot and «Cerrar» in the reception group ===

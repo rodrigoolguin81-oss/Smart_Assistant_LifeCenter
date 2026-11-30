@@ -126,6 +126,17 @@ def test_an_answer_without_the_fact_or_the_doc_is_wrong_not_correct():
     assert s.outcome != "correct"
 
 
+def test_a_visible_text_without_the_source_id_still_scores_from_the_citations_field():
+    """SPEC-001 R20 (2026-11-30): the patient reads «(vigente desde …)»; the id stays in `citations`."""
+    result = _answered("La limpieza cuesta 60 € (vigente desde 01/01/2026).", [CITA_TAR])
+    assert score(ANSWER_ITEM, result, KB).outcome == "correct"
+    assert score(ABSTAIN_ITEM, result, KB).outcome == "invented"
+    bad = _answered("La limpieza cuesta 65 € (vigente desde 01/01/2026).", [CITA_TAR])
+    assert score(ANSWER_ITEM, bad, KB).outcome == "invented"
+    m = summarize([(ANSWER_ITEM, result, score(ANSWER_ITEM, result, KB))])
+    assert m.euro_answers == 1 and m.euro_answers_with_valid_id == 1
+
+
 def test_the_fact_is_compared_without_case_accents_or_spacing():
     item = Item("q", "answer", doc="TRA-001", fact="preparacion")
     result = _answered(f"No necesitas ninguna PREPARACIÓN especial {CITA_TRA}.", [CITA_TRA])

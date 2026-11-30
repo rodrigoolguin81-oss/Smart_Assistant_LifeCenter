@@ -37,8 +37,8 @@ Written with the agent's proposals (clarifications P1–P15) and the human's dec
   the encrypted chat id, and reply with `HANDOFF_WRITE_TEXT`. (D1 a)
 - RH4. WHEN a patient with a handoff in `awaiting_text` sends a text, A SHALL pseudonymize it
   (SPEC-005), run the urgency detector, post `GROUP_MESSAGE` in the reception group, store the
-  group message id, set the handoff `open`, and reply with `HANDOFF_SENT_TEXT`. The text SHALL not
-  be stored anywhere.
+  group message id, set the handoff `open`, and reply with `HANDOFF_SENT_TEXT` (`COMPLAINT_SENT_TEXT`
+  for a complaint, since RH26). The text SHALL not be stored anywhere.
 - RH5. IF that text is an urgency, THEN A SHALL first send the SPEC-003 urgency reply, and the
   group message SHALL say `urgencia`.
 - RH6. A handoff in `awaiting_text` SHALL expire after 30 minutes. «No» SHALL create nothing and
@@ -108,21 +108,36 @@ Written with the agent's proposals (clarifications P1–P15) and the human's dec
   draft with pinned data (executions 528–531: two rows in the group message; «Responder» → the
   notice only; «Cerrar» as before; «Responder» from another group → ignored).
 
+### No reference code for the patient (human, 2026-11-30)
+
+- RH26. No message A sends to a patient SHALL contain the reference code (`R-…`, `Q-…`): not when a
+  handoff or a complaint is passed to reception, not under an urgency passed to the group, and not
+  in reception's replies. The code SHALL stay in Neon and in the group message, where reception
+  needs it, and in the group buttons (`hr:` / `hc:`). The lookup of a reply (RH9) does not change:
+  it uses the group message id. A complaint (its code starts with `Q-`) gets
+  `COMPLAINT_SENT_TEXT`; any other handoff gets `HANDOFF_SENT_TEXT`. Tested on A's draft with
+  pinned data (executions 542–545: a handoff, a complaint, an urgency and a reception reply; the
+  patient's text has no code, the group message has it).
+
 ## Fixed texts (proposed)
 
 - `HANDOFF_CONFIRM_TEXT`: «¿Quieres que pase tu consulta a recepción? Te pediré que la escribas
   en un mensaje; la leerán sin tu nombre ni tu teléfono.»
 - `HANDOFF_WRITE_TEXT`: «Escribe en un mensaje lo que quieres que lea recepción. No incluyas datos
   personales.»
-- `HANDOFF_SENT_TEXT`: «Hecho. He pasado tu consulta a recepción (código {codigo}). Te responderán
-  por aquí en horario de la clínica.»
+- `HANDOFF_SENT_TEXT` (changed by the human, 2026-11-30; RH26): «Hecho. He pasado tu consulta a
+  recepción. Te responderán por aquí en horario de la clínica.» Until then it carried «(código
+  {codigo})».
+- `COMPLAINT_SENT_TEXT` (approved by the human, 2026-11-30; RH26): «Hecho. He pasado tu queja a
+  recepción. Te responderán por aquí en horario de la clínica.»
 - `HANDOFF_CANCELLED_TEXT`: «De acuerdo, no paso nada a recepción.»
 - `HANDOFF_FAILED_TEXT`: «Ahora mismo no puedo pasar tu consulta. Llama a recepción en horario de
   atención.»
 - `GROUP_MESSAGE`: «[{codigo}] Motivo: {motivo}» + blank line + the pseudonymized text + blank
   line + «Responde a este mensaje para contestar al paciente.», with the button «Cerrar» (since
   RH25, 2026-11-30: «Responder» above it, in its own row).
-- `RECEPTION_REPLY_TEXT`: «Recepción de LifeCenter ({codigo}): {texto}»
+- `RECEPTION_REPLY_TEXT` (changed by the human, 2026-11-30; RH26): «Recepción de LifeCenter:
+  {texto}». Until then it carried «({codigo})».
 - `HANDOFF_CLOSED_TEXT`: «Esta consulta ya está cerrada.»
 - `COMPLAINT_CONFIRM_TEXT`: «Siento lo ocurrido. ¿Quieres que pase tu queja a recepción? Te pediré
   que la escribas en un mensaje; la leerán sin tu nombre ni tu teléfono.»

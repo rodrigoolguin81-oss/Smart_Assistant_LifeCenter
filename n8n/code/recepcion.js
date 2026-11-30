@@ -8,12 +8,14 @@
 const TEXTS = {
   HANDOFF_CONFIRM: '¿Quieres que pase tu consulta a recepción? Te pediré que la escribas en un mensaje; la leerán sin tu nombre ni tu teléfono.',
   HANDOFF_WRITE: 'Escribe en un mensaje lo que quieres que lea recepción. No incluyas datos personales.',
-  HANDOFF_SENT: 'Hecho. He pasado tu consulta a recepción (código {codigo}). Te responderán por aquí en horario de la clínica.',
+  // RH26 (human, 2026-11-30): the patient never sees the reference code; a complaint has its own sentence.
+  HANDOFF_SENT: 'Hecho. He pasado tu consulta a recepción. Te responderán por aquí en horario de la clínica.',
+  COMPLAINT_SENT: 'Hecho. He pasado tu queja a recepción. Te responderán por aquí en horario de la clínica.',
   HANDOFF_CANCELLED: 'De acuerdo, no paso nada a recepción.',
   HANDOFF_FAILED: 'Ahora mismo no puedo pasar tu consulta. Llama a recepción en horario de atención.',
   GROUP_HEADER: '[{codigo}] Motivo: {motivo}',
   GROUP_FOOTER: 'Responde a este mensaje para contestar al paciente.',
-  RECEPTION_REPLY: 'Recepción de LifeCenter ({codigo}): {texto}',
+  RECEPTION_REPLY: 'Recepción de LifeCenter: {texto}',
   HANDOFF_CLOSED: 'Esta consulta ya está cerrada.',
   COMPLAINT_CONFIRM: 'Siento lo ocurrido. ¿Quieres que pase tu queja a recepción? Te pediré que la escribas en un mensaje; la leerán sin tu nombre ni tu teléfono.',
   RATING_THANKS: 'Gracias por tu valoración.',
@@ -64,9 +66,9 @@ function groupMessage({ code, reason, text, urgent }) {
   };
 }
 
-// --- What the patient reads (RH4, RH9) ---
-const sentText = (code) => fill(TEXTS.HANDOFF_SENT, { codigo: code });
-const receptionReply = (code, text) => fill(TEXTS.RECEPTION_REPLY, { codigo: code, texto: text });
+// --- What the patient reads (RH4, RH9, RH26): never the code. The code only tells a complaint (Q-) apart. ---
+const sentText = (code) => (String(code).startsWith('Q-') ? TEXTS.COMPLAINT_SENT : TEXTS.HANDOFF_SENT);
+const receptionReply = (text) => fill(TEXTS.RECEPTION_REPLY, { texto: text });
 
 // --- An update from a group (RH9–RH12, RH25): only a text reply to a bot message, «Cerrar» or «Responder», in the
 // registered reception group. Everything else, from any group, is ignored with no reply. ---
