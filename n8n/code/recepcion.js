@@ -17,8 +17,10 @@ const TEXTS = {
   HANDOFF_CLOSED: 'Esta consulta ya está cerrada.',
   COMPLAINT_CONFIRM: 'Siento lo ocurrido. ¿Quieres que pase tu queja a recepción? Te pediré que la escribas en un mensaje; la leerán sin tu nombre ni tu teléfono.',
   RATING_THANKS: 'Gracias por tu valoración.',
+  // RH25 (human, 2026-11-30): the short notice shown when «Responder» is tapped in the group.
+  REPLY_HINT: 'Para contestar al paciente, responde a este mensaje: mantén pulsado (o clic derecho) y elige «Responder».',
 };
-const LABELS = { si: 'Sí, pasar a recepción', no: 'No', cerrar: 'Cerrar', cerrada: 'Cerrada', up: '👍', down: '👎' };
+const LABELS = { si: 'Sí, pasar a recepción', no: 'No', cerrar: 'Cerrar', cerrada: 'Cerrada', up: '👍', down: '👎', responder: 'Responder' };
 // The existing labels and callbacks this module reuses (CHG-001 D8, SPEC-007).
 const HANDOFF_LABEL = 'Hablar con recepción';
 const BOOKING_LABEL = 'Pedir cita';
@@ -52,12 +54,13 @@ function confirmView(reason) {
 }
 
 // --- The message posted in the reception group (RH4, RH5, P4): code, reason, the pseudonymized text,
-// and «Cerrar». No name, phone, Telegram user or appointment. An urgency is always marked as one. ---
+// and «Cerrar». No name, phone, Telegram user or appointment. An urgency is always marked as one.
+// RH25: «Responder» above «Cerrar», each in its own row, so «Cerrar» is harder to tap by mistake. ---
 function groupMessage({ code, reason, text, urgent }) {
   const motivo = REASONS[urgent ? 'u' : reason] || REASONS.p;
   return {
     text: `${fill(TEXTS.GROUP_HEADER, { codigo: code, motivo })}\n\n${text}\n\n${TEXTS.GROUP_FOOTER}`,
-    rows: [[{ text: LABELS.cerrar, data: `hc:${code}` }]],
+    rows: [[{ text: LABELS.responder, data: `hr:${code}` }], [{ text: LABELS.cerrar, data: `hc:${code}` }]],
   };
 }
 
@@ -65,15 +68,17 @@ function groupMessage({ code, reason, text, urgent }) {
 const sentText = (code) => fill(TEXTS.HANDOFF_SENT, { codigo: code });
 const receptionReply = (code, text) => fill(TEXTS.RECEPTION_REPLY, { codigo: code, texto: text });
 
-// --- An update from a group (RH9–RH12): only a text reply to a bot message, or «Cerrar», in the
+// --- An update from a group (RH9–RH12, RH25): only a text reply to a bot message, «Cerrar» or «Responder», in the
 // registered reception group. Everything else, from any group, is ignored with no reply. ---
 function groupAction(route, receptionChatId) {
   const ignore = { action: 'ignore' };
   if (!route || route.kind !== 'group' || !receptionChatId || String(route.chatId) !== String(receptionChatId)) return ignore;
   if (route.callbackData) {
-    const m = /^hc:(.+)$/.exec(route.callbackData);
-    return m && CODE_PATTERN.test(m[1])
-      ? { action: 'close', code: m[1], callbackQueryId: route.callbackQueryId, messageId: route.messageId } : ignore;
+    const m = /^h([cr]):(.+)$/.exec(route.callbackData);
+    if (!m || !CODE_PATTERN.test(m[2])) return ignore;
+    // RH25: «Responder» only answers the tap with a short notice; it closes nothing and sends nothing.
+    if (m[1] === 'r') return { action: 'hint', callbackQueryId: route.callbackQueryId, text: TEXTS.REPLY_HINT };
+    return { action: 'close', code: m[2], callbackQueryId: route.callbackQueryId, messageId: route.messageId };
   }
   if (route.replyToMessageId && route.replyToBot && typeof route.text === 'string' && route.text.trim()) {
     return { action: 'forward', replyToMessageId: route.replyToMessageId, text: route.text };

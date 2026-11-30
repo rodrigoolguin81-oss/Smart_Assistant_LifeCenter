@@ -22,8 +22,10 @@ const T = {
   HANDOFF_CLOSED: 'Esta consulta ya está cerrada.',
   COMPLAINT_CONFIRM: 'Siento lo ocurrido. ¿Quieres que pase tu queja a recepción? Te pediré que la escribas en un mensaje; la leerán sin tu nombre ni tu teléfono.',
   RATING_THANKS: 'Gracias por tu valoración.',
+  // RH25 (human, 2026-11-30): the short notice shown when «Responder» is tapped in the group.
+  REPLY_HINT: 'Para contestar al paciente, responde a este mensaje: mantén pulsado (o clic derecho) y elige «Responder».',
 };
-const LABELS = { si: 'Sí, pasar a recepción', no: 'No', cerrar: 'Cerrar', cerrada: 'Cerrada', up: '👍', down: '👎' };
+const LABELS = { si: 'Sí, pasar a recepción', no: 'No', cerrar: 'Cerrar', cerrada: 'Cerrada', up: '👍', down: '👎', responder: 'Responder' };
 
 const source = fs.existsSync(SOURCE_PATH) ? fs.readFileSync(SOURCE_PATH, 'utf8').replace(/\r\n/g, '\n') : '';
 const EXPORTED = ['TEXTS', 'LABELS', 'REASONS', 'CODE_ALPHABET', 'CODE_PATTERN', 'handoffReasonFor', 'confirmView',
@@ -84,7 +86,8 @@ check('groupMessage', () => {
   const f = requireFn('groupMessage');
   const g = f({ code: 'R-7KQ3', reason: 'a', text: '¿Aceptáis el seguro de [NOMBRE]?', urgent: false });
   eq(g, { text: '[R-7KQ3] Motivo: abstención\n\n¿Aceptáis el seguro de [NOMBRE]?\n\nResponde a este mensaje para contestar al paciente.',
-    rows: [[{ text: LABELS.cerrar, data: 'hc:R-7KQ3' }]] }, 'abstention');
+    rows: [[{ text: LABELS.responder, data: 'hr:R-7KQ3' }], [{ text: LABELS.cerrar, data: 'hc:R-7KQ3' }]] },
+    'abstention: «Responder» above «Cerrar», in separate rows (RH25)');
   eq(f({ code: 'Q-ABCD', reason: 'q', text: 'el trato fue malo', urgent: false }).text.split('\n')[0], '[Q-ABCD] Motivo: queja', 'complaint');
   eq(f({ code: 'R-2345', reason: 'p', text: 'me sangra la encía', urgent: true }).text.split('\n')[0], '[R-2345] Motivo: urgencia', 'urgency wins (RH5)');
 });
@@ -111,6 +114,12 @@ check('groupAction', () => {
   eq(f(groupMsg({ text: null, callbackData: 'hc:R-7KQ0', callbackQueryId: 'cq-9' }), RG), { action: 'ignore' }, 'a malformed code');
   eq(f(groupMsg({ chatId: '-1009999999999', replyToMessageId: 41, replyToBot: true, text: 'x' }), RG), { action: 'ignore' }, 'another group');
   eq(f(groupMsg({ chatId: '-1009999999999', text: null, callbackData: 'hc:R-7KQ3' }), RG), { action: 'ignore' }, '«Cerrar» in another group');
+  // RH25: «Responder» only answers the tap with a short notice; it closes nothing and sends nothing.
+  eq(f(groupMsg({ text: null, callbackData: 'hr:R-7KQ3', callbackQueryId: 'cq-9' }), RG),
+    { action: 'hint', callbackQueryId: 'cq-9', text: T.REPLY_HINT }, '«Responder»');
+  eq(f(groupMsg({ text: null, callbackData: 'hr:R-7KQ0', callbackQueryId: 'cq-9' }), RG), { action: 'ignore' }, '«Responder» with a malformed code');
+  eq(f(groupMsg({ chatId: '-1009999999999', text: null, callbackData: 'hr:R-7KQ3', callbackQueryId: 'cq-9' }), RG), { action: 'ignore' }, '«Responder» in another group');
+  eq(f(groupMsg({ text: null, callbackData: 'hx:R-7KQ3', callbackQueryId: 'cq-9' }), RG), { action: 'ignore' }, 'an unknown group button');
   eq(f(groupMsg({ replyToMessageId: 41, replyToBot: true, text: 'x' }), null), { action: 'ignore' }, 'no reception group registered');
   eq(f(groupMsg({ chatId: '-100', replyToMessageId: 41, replyToBot: true, text: 'x' }), ''), { action: 'ignore' }, 'an empty registered id');
 });
@@ -125,6 +134,10 @@ check('answerRows', () => {
   eq(f({ reason: 'urgency', handoff: true, offer_booking: false }), [[{ text: 'Hablar con recepción', data: 'handoff:u' }]], 'urgency');
   eq(f({ reason: 'llm_error', handoff: true, offer_booking: false }), [[{ text: 'Hablar con recepción', data: 'handoff:p' }]], 'error');
   eq(f({ reason: 'below_threshold', handoff: true, offer_booking: false }).flat().some((b) => b.data.startsWith('rt:')), false, 'no rating under an abstention');
+});
+
+check('RH25: the «Responder» notice fits in a Telegram callback answer (200 characters)', () => {
+  if ([...T.REPLY_HINT].length > 200) throw new Error(`${[...T.REPLY_HINT].length} characters`);
 });
 
 check('every callback fits in 64 bytes', () => {

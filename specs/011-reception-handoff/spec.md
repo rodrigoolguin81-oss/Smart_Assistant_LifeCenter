@@ -58,8 +58,8 @@ Written with the agent's proposals (clarifications P1–P15) and the human's dec
   opened. (D3 a)
 - RH11. IF a reply concerns a closed or unknown handoff, THEN A SHALL answer in the group with
   `HANDOFF_CLOSED_TEXT` and send nothing to any patient.
-- RH12. A SHALL ignore every update from a chat that is not private, except replies and «Cerrar»
-  in the reception group. It SHALL never send the consent notice, or any patient text, to a
+- RH12. A SHALL ignore every update from a chat that is not private, except replies, «Cerrar»
+  and «Responder» (RH25) in the reception group. It SHALL never send the consent notice, or any patient text, to a
   group, and SHALL never store a reception member's id.
 
 ### Complaints (RF-009, US-008)
@@ -97,6 +97,17 @@ Written with the agent's proposals (clarifications P1–P15) and the human's dec
 - RH24. The group's auto-delete timer SHALL be set to 1 week by the human (D5 a), recorded as a
   limitation and as a setup step in the README.
 
+### «Responder» button in the group (human, 2026-11-30)
+
+- RH25. The group message SHALL carry two buttons, each in its own row: «Responder» (`hr:<code>`)
+  above «Cerrar» (`hc:<code>`), so «Cerrar», which cannot be undone, is harder to tap by mistake.
+  WHEN «Responder» is tapped in the reception group, A SHALL only answer the tap with
+  `REPLY_HINT_TEXT` (a short notice that disappears by itself) and SHALL close nothing, write
+  nothing in Neon and send nothing to the patient. Telegram has no button that opens «reply», so
+  the button is only a reminder; without an answer the button would stay loading. Tested on A's
+  draft with pinned data (executions 528–531: two rows in the group message; «Responder» → the
+  notice only; «Cerrar» as before; «Responder» from another group → ignored).
+
 ## Fixed texts (proposed)
 
 - `HANDOFF_CONFIRM_TEXT`: «¿Quieres que pase tu consulta a recepción? Te pediré que la escribas
@@ -109,7 +120,8 @@ Written with the agent's proposals (clarifications P1–P15) and the human's dec
 - `HANDOFF_FAILED_TEXT`: «Ahora mismo no puedo pasar tu consulta. Llama a recepción en horario de
   atención.»
 - `GROUP_MESSAGE`: «[{codigo}] Motivo: {motivo}» + blank line + the pseudonymized text + blank
-  line + «Responde a este mensaje para contestar al paciente.», with the button «Cerrar».
+  line + «Responde a este mensaje para contestar al paciente.», with the button «Cerrar» (since
+  RH25, 2026-11-30: «Responder» above it, in its own row).
 - `RECEPTION_REPLY_TEXT`: «Recepción de LifeCenter ({codigo}): {texto}»
 - `HANDOFF_CLOSED_TEXT`: «Esta consulta ya está cerrada.»
 - `COMPLAINT_CONFIRM_TEXT`: «Siento lo ocurrido. ¿Quieres que pase tu queja a recepción? Te pediré
@@ -117,6 +129,8 @@ Written with the agent's proposals (clarifications P1–P15) and the human's dec
 - `COMPLAINT_NO_CONSENT_TEXT`: «Para pasar tu queja a recepción necesito tu consentimiento
   (/privacidad). También puedes llamar a recepción en horario de atención.»
 - `RATING_THANKS_TEXT`: «Gracias por tu valoración.»
+- `REPLY_HINT_TEXT` (approved by the human, 2026-11-30; RH25): «Para contestar al paciente, responde
+  a este mensaje: mantén pulsado (o clic derecho) y elige «Responder».»
 
 ## Acceptance criteria
 
