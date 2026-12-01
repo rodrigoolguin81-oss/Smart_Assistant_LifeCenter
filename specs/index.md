@@ -290,6 +290,32 @@ patients** until DEP-04 (consent, pseudonymization and retention policy) and the
   - [plan](./012-answer-eval/plan.md) — Steps 0–3
   - [tasks](./012-answer-eval/tasks.md) — E0–E3
 
+- **013-patient-contact**: the patient's name and phone at booking, under a separate opt-in
+  consent; traceability row **SPEC-012**.
+  - **Flow:** a slot → the offer («Sí, darlos» / «No, sin datos») → name → phone → the
+    confirmation with «A nombre de …» → booked, and a `[C-…]` message with date, time, name and
+    phone in «LifeCenter Recepción». Moving or cancelling sends a short notice with the same code.
+  - **Data:** a 15-minute pending step and `agenda_contacts`, both encrypted with the SPEC-009 key;
+    deleted 7 days after the appointment, at once on cancel, all on withdrawal. The contact consent
+    has its own version (`CONTACT_TEXT_VERSION = '1'`). Never sent to B, Gemini or the log.
+  - **Urgency in the step:** a severe urgency, or an urgent one about the patient, drops the step
+    and gets the urgency reply (O2).
+  - **Where it runs:** A and Neon; C's claim also purges. B does not change.
+  - **Status: implemented for the demo and tested in real** (2026-12-02; W0–W6 done). Tested
+    through the Node tests, 22 SQL tests on the test branch (reminders still 41/41), `main` checked
+    before and after (W4), 12 pinned runs of A, and the human's Telegram test with and without data
+    and the `[C-…]` message in the group.
+  - [clarifications](./013-patient-contact/clarifications.md), D1–D10 and O1–O4
+  - [spec](./013-patient-contact/spec.md), PC1–PC24 (and PC12b)
+  - [plan](./013-patient-contact/plan.md) — Steps 0–5
+  - [tasks](./013-patient-contact/tasks.md) — W0–W6
+  - Code: [`n8n/code/citas.js`](../n8n/code/citas.js), [`n8n/code/consentimiento.js`](../n8n/code/consentimiento.js)
+    and [`n8n/code/recepcion.js`](../n8n/code/recepcion.js) · SQL
+    [`app/infra/sql/008_patient_contact.sql`](../app/infra/sql/008_patient_contact.sql), tested by
+    `tests/infra/test_patient_contact_sql.py` (test branch only)
+  - Workflow: A, [`n8n/workflows/lifecenter-telegram-demo.json`](../n8n/workflows/lifecenter-telegram-demo.json);
+    B and C unchanged
+
 Pending (not yet scaffolded): US-007's remaining parts and RF-008 (reception marks answers for the
 evals), per `docs/03-prd.md` §11.
 

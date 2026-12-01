@@ -82,6 +82,8 @@ function groupAction(route, receptionChatId) {
     if (m[1] === 'r') return { action: 'hint', callbackQueryId: route.callbackQueryId, text: TEXTS.REPLY_HINT };
     return { action: 'close', code: m[2], callbackQueryId: route.callbackQueryId, messageId: route.messageId };
   }
+  // SPEC-012 PC12b: a reply to a contact message («[C-…]») is not a handoff: ignored, with no answer.
+  if (route.replyToMessageId && typeof route.replyToText === 'string' && route.replyToText.startsWith('[C-')) return ignore;
   if (route.replyToMessageId && route.replyToBot && typeof route.text === 'string' && route.text.trim()) {
     return { action: 'forward', replyToMessageId: route.replyToMessageId, text: route.text };
   }

@@ -644,6 +644,33 @@ not change.
 - A's transient window (SPEC-005) also applies here; the encryption key is in the same database.
 - Real patients stay blocked until DEP-04.
 
+### Patient contact at booking (SPEC-012)
+
+After choosing a slot, the patient can give a name and phone so the clinic knows who is coming. See
+[specs/013-patient-contact](specs/013-patient-contact/spec.md).
+
+**Flow:** a slot → «¿Quieres dar tu nombre y teléfono a la clínica para esta cita? …» with «Sí,
+darlos» / «No, sin datos» → name → phone (spaces, dashes, dots and brackets are removed) → the
+confirmation with «A nombre de …» → booked. The group «LifeCenter Recepción» gets
+`[C-XXXX] Cita dd/mm hh:mm · name · phone`; moving or cancelling sends a short notice with the same
+code. «No, sin datos», or three wrong answers to a field, books as before, without data. The
+patient never sees the code.
+
+**Data:** the step lives 15 minutes in `agenda_contact_pending`; the booked data in
+`agenda_contacts`. Both are encrypted with the SPEC-009 key and deleted 7 days after the
+appointment, at once on cancel, and all on consent withdrawal. The data never reaches B, Gemini or
+the SPEC-005 log. The contact consent has its own version (`CONTACT_TEXT_VERSION`).
+
+**Where it runs:** A and Neon, with the SQL in [`app/infra/sql/008_patient_contact.sql`](app/infra/sql/008_patient_contact.sql),
+tested by `tests/infra/test_patient_contact_sql.py` (test branch only); C's claim also purges.
+B does not change.
+
+**Limitations:**
+- The copy in the group follows the group's 1-week auto-delete, not the 7 days, and is not deleted
+  on withdrawal; it may be gone before an appointment more than a week away.
+- The encryption key is in the same database.
+- These are the first identifying data the bot stores: real patients stay blocked until DEP-04.
+
 ### Export after changing the workflow
 
 ```bash

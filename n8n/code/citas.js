@@ -48,7 +48,22 @@ const TEXTS = {
   REMINDER_ON_LINE: 'Te recordaré la cita el día antes.',
   ATTENDANCE: 'Gracias, te esperamos.',
   REMINDER_WITHDRAWN: 'No te enviaré recordatorios.',
+  // --- SPEC-012 (spec "Fixed texts", verified by the human 2026-11-30) ---
+  // Changed by the human at W5 (2026-12-01): a shorter offer.
+  CONTACT_OFFER: '¿Quieres dar tu nombre y teléfono a la clínica para esta cita? Los guardarán cifrados 7 días, o antes si la anulas o escribes /privacidad.',
+  ASK_NAME: 'Escribe tu nombre y apellidos.',
+  ASK_PHONE: 'Escribe tu teléfono, solo con números (y + delante si es de otro país).',
+  RETRY_NAME: 'No he podido leer el nombre. Escríbelo otra vez (hasta 60 caracteres).',
+  RETRY_PHONE: 'No he podido leer el teléfono. Escríbelo otra vez, solo con números.',
+  CONTACT_GAVE_UP: 'No pasa nada: si quieres, reservo la cita sin tus datos.',
+  CONTACT_LINE: 'A nombre de {nombre} · {telefono}.',
+  // Only for the reception group (PC12, PC14, PC15): the patient never reads a code (RH26).
+  RECEPTION_CONTACT: '[{codigo}] Cita {dd/mm} {hh:mm} · {nombre} · {telefono}',
+  RECEPTION_MOVED: '[{codigo}] Cita movida al {dd/mm} a las {hh:mm}.',
+  RECEPTION_CANCELLED: '[{codigo}] Cita anulada.',
 };
+// SPEC-012 PC4: the contact consent has its own version; SPEC-006's CONSENT_TEXT_VERSION does not change.
+const CONTACT_TEXT_VERSION = '1';
 
 // --- Button labels (approved 2026-11-22) and the existing handoff callback (CHG-001 D8) ---
 const LABELS = {
@@ -71,6 +86,9 @@ const LABELS = {
   noGracias: 'No, gracias',
   recordarme: 'Recordármela el día antes',
   quitarRecordatorio: 'No quiero recordatorio',
+  // SPEC-012
+  darDatos: 'Sí, darlos',
+  sinDatos: 'No, sin datos',
 };
 const CALLBACK_HANDOFF = 'handoff';
 
@@ -97,7 +115,9 @@ function decodeSlot(code) {
   if (typeof code !== 'string' || !/^[0-9a-z]{1,8}$/.test(code)) return null;
   return new Date(parseInt(code, 36) * 60000).toISOString();
 }
-const CALLBACK_PREFIX = { type: 't', slot: 's', confirm: 'c', more: 'm', retry: 'r' };
+// SPEC-012: cy («Sí, darlos»), cn («No, sin datos»), cc («Confirmar» with the contact data), each with type and slot.
+const CALLBACK_PREFIX = { type: 't', slot: 's', confirm: 'c', more: 'm', retry: 'r',
+  contact_yes: 'cy', contact_no: 'cn', confirm_contact: 'cc' };
 function cb(kind, type, start) {
   if (kind === 'menu') return 'bk:menu';
   if (kind === 'other') return 'bk:o';
@@ -136,6 +156,13 @@ function parseBookingCallback(data) {
   if (data === 'bk:menu') return { step: 'menu', type: null, start: null };
   if (data === 'bk:o') return { step: 'other', type: null, start: null };
   if (typeof data === 'string' && /^bk:(v|a|ac|x|xm|xs|xc|ry|rn|rq|i)(:|$)/.test(data)) return parseChangeCallback(data) || bad;
+  // SPEC-012: the contact callbacks always carry a bookable type and a slot.
+  const k = /^bk:(cy|cn|cc):([a-z_]+):([0-9a-z]+)$/.exec(typeof data === 'string' ? data : '');
+  if (k) {
+    const start = decodeSlot(k[3]);
+    if (!BOOKABLE_TYPES.includes(k[2]) || !start) return bad;
+    return { step: { cy: 'contact_yes', cn: 'contact_no', cc: 'confirm_contact' }[k[1]], type: k[2], start };
+  }
   const m = /^bk:([tscmr]):([a-z_]+)(?::([0-9a-z]+))?$/.exec(typeof data === 'string' ? data : '');
   if (!m) return bad;
   const [, p, type, slot] = m;
@@ -262,6 +289,45 @@ function longDate(value, now) {
   return `${WEEKDAYS_LONG[p.weekday]} ${p.d} de ${MONTHS_LONG[p.mo - 1]}${year}`;
 }
 
+// --- SPEC-012: the contact data (D8, O3) and the contact step (PC7–PC9) ---
+const NAME_MAX = 60;
+const CONTACT_MAX_ATTEMPTS = 3; // the third rejection of a field drops the step
+function validName(text) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  return t && t.length <= NAME_MAX ? t : null;
+}
+function cleanPhone(text) {
+  return String(text ?? '').replace(/[\s\-.()]/g, '');
+}
+function validPhone(text) {
+  const t = cleanPhone(text);
+  return /^\+?[0-9]+$/.test(t) && t.length >= 9 && t.length <= 15 ? t : null;
+}
+// pending: { step: 'name' | 'phone', attempts } (attempts = rejections of that field so far).
+function contactInput(pending, text) {
+  const field = pending.step;
+  const value = field === 'phone' ? validPhone(text) : validName(text);
+  if (value) return { action: 'store', field, value, attempts: pending.attempts };
+  const attempts = pending.attempts + 1;
+  return { action: attempts >= CONTACT_MAX_ATTEMPTS ? 'give_up' : 'retry', field, value: null, attempts };
+}
+// The reception group's texts (PC12, PC14, PC15): dd/mm and hh:mm in Madrid, with two digits.
+const two = (n) => String(n).padStart(2, '0');
+const groupWhen = (start) => {
+  const p = madridParts(start);
+  return { 'dd/mm': `${two(p.d)}/${two(p.mo)}`, 'hh:mm': `${two(p.h)}:${two(p.mi)}` };
+};
+const fillGroup = (t, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, v), t);
+function groupContactText({ code, start, name, phone }) {
+  return fillGroup(TEXTS.RECEPTION_CONTACT, { codigo: code, ...groupWhen(start), nombre: name, telefono: phone });
+}
+function groupMovedText(code, start) {
+  return fillGroup(TEXTS.RECEPTION_MOVED, { codigo: code, ...groupWhen(start) });
+}
+function groupCancelledText(code) {
+  return fillGroup(TEXTS.RECEPTION_CANCELLED, { codigo: code });
+}
+
 // --- What to do for a booking step (BK1, BK5, BK9–BK16, BK18; SPEC-008 MC5–MC18) ---
 // route: from "Clasificar" (booking_command / booking_button), or a text with a matching phrase.
 // consent: whether consent is in force («Decidir»). Without it, only «Anular», «Sí, anular» and the
@@ -286,6 +352,14 @@ function prepare(route, phrase, now, consent = true) {
     if (phrase.intent === 'change') return PC('view', 'agenda', { from: nowIso });
     return P('cita', 'agenda', { type: phrase.type || null, from: nowIso, requestOnly: !!phrase.requestOnly });
   }
+  // SPEC-012 PC6–PC9: a text while a contact step waits (the route comes from «Decidir», raw text).
+  if (kind === 'contact_text') {
+    if (!consent) refuse();
+    const r = contactInput(route.contact, route.text);
+    const [step, query] = { store: ['contact_store', 'contact_step'], retry: ['contact_retry', 'contact_step'],
+      give_up: ['contact_give_up', 'contact_drop'] }[r.action];
+    return P(step, query, { type: route.type, start: route.start, contact: { field: r.field, value: r.value, attempts: r.attempts } });
+  }
   if (kind === 'booking_button') {
     const c = parseBookingCallback(route.data);
     if (!consent && !['cancel_ask', 'cancel', 'keep'].includes(c.step)) refuse();
@@ -294,7 +368,12 @@ function prepare(route, phrase, now, consent = true) {
       case 'other': return P('request_only', 'none');
       case 'type':
         return REQUEST_ONLY_TYPES.includes(c.type) ? P('request_only', 'none') : P('slots', 'agenda', { type: c.type, from: nowIso });
-      case 'slot': return P('confirm', 'none', { type: c.type, start: c.start });
+      case 'slot': return P('contact_offer', 'none', { type: c.type, start: c.start }); // SPEC-012 PC1
+      // SPEC-012 PC2, PC3, PC11
+      // «No, sin datos» also closes a step left open in the middle (W5 fix 1, human 2026-12-01).
+      case 'contact_no': return P('confirm', 'contact_drop', { type: c.type, start: c.start });
+      case 'contact_yes': return P('contact_start', 'contact_start', { type: c.type, start: c.start });
+      case 'confirm_contact': return P('book_contact', 'book_contact', { type: c.type, start: c.start });
       case 'confirm': return P('book', 'book', { type: c.type, start: c.start });
       case 'more': return P('more', 'agenda', { type: c.type, from: after(c.start) });
       case 'retry': return P('slots', 'agenda', { type: c.type, from: nowIso });
@@ -409,8 +488,17 @@ ${TEXTS.REMINDER_ON_LINE}` : base.text, [
     ]);
   };
 
+  // SPEC-012: the anonymous confirmation (BK15), also after «No, sin datos» or the third rejection.
+  const confirmText = () => fill(TEXTS.CONFIRM, { tipo: typePhrase(prep.type), ...when(prep.start) });
+  const confirmRows = () => [
+    [button(LABELS.confirmar, cb('confirm', prep.type, prep.start))],
+    [button(LABELS.otroHueco, cb('retry', prep.type))],
+  ];
+  const sinDatos = () => [button(LABELS.sinDatos, cb('contact_no', prep.type, prep.start))];
+
   if (db && db.failed) return view(TEXTS.ERROR, [reception]);
   const agenda = (db && db.agenda) || {};
+  const contact = (db && db.contact) || {};
   switch (prep.step) {
     case 'micita':
       return myView(agenda.my_next, agenda.has_reminder);
@@ -428,10 +516,30 @@ ${TEXTS.REMINDER_ON_LINE}` : base.text, [
     case 'menu':
       return menu();
     case 'confirm':
-      return view(fill(TEXTS.CONFIRM, { tipo: typePhrase(prep.type), ...when(prep.start) }), [
-        [button(LABELS.confirmar, cb('confirm', prep.type, prep.start))],
+      return view(confirmText(), confirmRows());
+    // --- SPEC-012: the contact step ---
+    case 'contact_offer':
+      return view(TEXTS.CONTACT_OFFER, [
+        [button(LABELS.darDatos, cb('contact_yes', prep.type, prep.start))],
+        sinDatos(),
         [button(LABELS.otroHueco, cb('retry', prep.type))],
       ]);
+    case 'contact_start':
+      return contact.result === 'started' ? view(TEXTS.ASK_NAME, [sinDatos()]) : view(TEXTS.ERROR, [reception]);
+    case 'contact_store':
+      if (prep.contact.field === 'name' && contact.result === 'stored') return view(TEXTS.ASK_PHONE, [sinDatos()]);
+      if (prep.contact.field === 'phone' && contact.result === 'ready') {
+        return view(`${confirmText()}\n\n${fill(TEXTS.CONTACT_LINE, { nombre: contact.name, telefono: contact.phone })}`, [
+          [button(LABELS.confirmar, cb('confirm_contact', prep.type, prep.start))],
+          [button(LABELS.otroHueco, cb('retry', prep.type))],
+        ]);
+      }
+      return view(TEXTS.ERROR, [reception]);
+    case 'contact_retry':
+      return view(prep.contact.field === 'phone' ? TEXTS.RETRY_PHONE : TEXTS.RETRY_NAME, [sinDatos()]);
+    case 'contact_give_up':
+      return view(`${TEXTS.CONTACT_GAVE_UP}\n\n${confirmText()}`, confirmRows());
+    case 'book_contact': // PC11: the same replies as a booking; the contact data is kept only if it was booked
     case 'book': {
       const b = (db && db.book) || {};
       if (b.result === 'booked') {

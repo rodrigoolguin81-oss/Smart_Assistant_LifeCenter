@@ -138,6 +138,10 @@ check('groupAction', () => {
   eq(f(groupMsg({ text: null, callbackData: 'hr:R-7KQ0', callbackQueryId: 'cq-9' }), RG), { action: 'ignore' }, '«Responder» with a malformed code');
   eq(f(groupMsg({ chatId: '-1009999999999', text: null, callbackData: 'hr:R-7KQ3', callbackQueryId: 'cq-9' }), RG), { action: 'ignore' }, '«Responder» in another group');
   eq(f(groupMsg({ text: null, callbackData: 'hx:R-7KQ3', callbackQueryId: 'cq-9' }), RG), { action: 'ignore' }, 'an unknown group button');
+  // SPEC-012 PC12b: a reply to a contact message ([C-…]) is ignored: it is not a handoff.
+  eq(f(groupMsg({ replyToMessageId: 42, replyToBot: true, replyToText: '[C-7KQ3] Cit', text: 'ok' }), RG), { action: 'ignore' }, 'a reply to a contact message');
+  eq(f(groupMsg({ replyToMessageId: 41, replyToBot: true, replyToText: '[R-7KQ3] Mot', text: 'Sí, aceptamos Sanitas.' }), RG),
+    { action: 'forward', replyToMessageId: 41, text: 'Sí, aceptamos Sanitas.' }, 'a reply to a handoff message is still forwarded');
   eq(f(groupMsg({ replyToMessageId: 41, replyToBot: true, text: 'x' }), null), { action: 'ignore' }, 'no reception group registered');
   eq(f(groupMsg({ chatId: '-100', replyToMessageId: 41, replyToBot: true, text: 'x' }), ''), { action: 'ignore' }, 'an empty registered id');
 });

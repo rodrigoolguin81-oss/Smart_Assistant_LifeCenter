@@ -11,7 +11,8 @@ const DATASET_PATH = path.join(ROOT, 'evals', 'booking_phrases.yaml');
 const CHANGE_DATASET_PATH = path.join(ROOT, 'evals', 'change_phrases.yaml');
 const EXPORT_PATH = path.join(ROOT, 'n8n', 'workflows', 'lifecenter-telegram-demo.json');
 // SPEC-008 M4 adds «Componer retirada», which also carries citas.js.
-const NODE_NAMES = ['¿Es una reserva?', 'Preparar reserva', 'Componer reserva', 'Componer retirada'];
+const NODE_NAMES = ['¿Es una reserva?', 'Preparar reserva', 'Componer reserva', 'Componer retirada',
+  'Mensaje para el grupo']; // SPEC-012 PC12
 
 // Spec texts (spec.md "Fixed texts", approved 2026-11-22), typed here independently of the source.
 const T = {
@@ -52,6 +53,18 @@ const T = {
   REMINDER_ON_LINE: 'Te recordaré la cita el día antes.',
   ATTENDANCE: 'Gracias, te esperamos.',
   REMINDER_WITHDRAWN: 'No te enviaré recordatorios.',
+  // --- SPEC-012 (spec "Fixed texts", verified by the human 2026-11-30) ---
+  // Changed by the human at W5 (2026-12-01): a shorter offer.
+  CONTACT_OFFER: '¿Quieres dar tu nombre y teléfono a la clínica para esta cita? Los guardarán cifrados 7 días, o antes si la anulas o escribes /privacidad.',
+  ASK_NAME: 'Escribe tu nombre y apellidos.',
+  ASK_PHONE: 'Escribe tu teléfono, solo con números (y + delante si es de otro país).',
+  RETRY_NAME: 'No he podido leer el nombre. Escríbelo otra vez (hasta 60 caracteres).',
+  RETRY_PHONE: 'No he podido leer el teléfono. Escríbelo otra vez, solo con números.',
+  CONTACT_GAVE_UP: 'No pasa nada: si quieres, reservo la cita sin tus datos.',
+  CONTACT_LINE: 'A nombre de {nombre} · {telefono}.',
+  RECEPTION_CONTACT: '[{codigo}] Cita {dd/mm} {hh:mm} · {nombre} · {telefono}',
+  RECEPTION_MOVED: '[{codigo}] Cita movida al {dd/mm} a las {hh:mm}.',
+  RECEPTION_CANCELLED: '[{codigo}] Cita anulada.',
 };
 const LABELS = {
   pedir: 'Pedir cita', mas: 'Ver más', confirmar: 'Confirmar', otroHueco: 'Elegir otro hueco',
@@ -62,6 +75,8 @@ const LABELS = {
   // SPEC-009
   siRecuerda: 'Sí, recuérdamela', noGracias: 'No, gracias', recordarme: 'Recordármela el día antes',
   quitarRecordatorio: 'No quiero recordatorio',
+  // SPEC-012
+  darDatos: 'Sí, darlos', sinDatos: 'No, sin datos',
 };
 
 // --- Load the paste-ready source the same way n8n runs it: as a plain script body. ---
@@ -70,7 +85,10 @@ const EXPORTED = ['TEXTS', 'LABELS', 'TYPE_NAMES', 'BOOKABLE_TYPES', 'REQUEST_ON
   'cb', 'parseBookingCallback', 'detectBookingPhrase', 'bookingPhraseFor', 'shortLabel', 'longDate', 'hourOf', 'prepare', 'compose',
   'toTelegramKeyboard',
   // SPEC-008
-  'changeCb', 'detectChangePhrase', 'textIntentFor', 'plazoText', 'revokedReply'];
+  'changeCb', 'detectChangePhrase', 'textIntentFor', 'plazoText', 'revokedReply',
+  // SPEC-012
+  'CONTACT_TEXT_VERSION', 'cleanPhone', 'validName', 'validPhone', 'contactInput', 'groupContactText',
+  'groupMovedText', 'groupCancelledText'];
 const M = new Function(
   source + '\nreturn {' + EXPORTED.map((n) => `${n}: typeof ${n} === 'undefined' ? undefined : ${n}`).join(', ') + '};',
 )();
@@ -285,7 +303,7 @@ const PREPARE_CASES = [
   ['type', bk('bk:t:limpieza'), null, P('slots', 'agenda', { type: 'limpieza', from: NOW })],
   ['request-only type', bk('bk:t:blanqueamiento'), null, P('request_only', 'none')],
   ['«Otro tratamiento»', bk('bk:o'), null, P('request_only', 'none')],
-  ['slot → confirmation, no query', bk(`bk:s:limpieza:${code(S1)}`), null, P('confirm', 'none', { type: 'limpieza', start: S1 })],
+  ['slot → the contact offer, no query (SPEC-012 PC1)', bk(`bk:s:limpieza:${code(S1)}`), null, P('contact_offer', 'none', { type: 'limpieza', start: S1 })],
   ['confirm → book', bk(`bk:c:limpieza:${code(S1)}`), null, P('book', 'book', { type: 'limpieza', start: S1 })],
   ['«Ver más» → after the last slot', bk(`bk:m:limpieza:${code(S3)}`), null, P('more', 'agenda', { type: 'limpieza', from: end(S3, 1) })],
   ['«Elegir otro hueco» → from now', bk('bk:r:revision'), null, P('slots', 'agenda', { type: 'revision', from: NOW })],
@@ -780,13 +798,165 @@ check('SPEC-009: revokedReply mentions the deleted reminder (RM12)', () => {
 });
 
 // === Keyboard shape for A's fixed send nodes (R6 fix; SPEC-008 MC29 adds a sixth) ===
+// === SPEC-012: patient contact at booking (specs/013-patient-contact, PC1–PC16) ===
+
+const BOOKABLE_T = ['revision', 'limpieza', 'primera_visita'];
+check('SPEC-012: CONTACT_TEXT_VERSION is its own, and SPEC-006 is untouched', () => {
+  eq(M.CONTACT_TEXT_VERSION, '1', 'CONTACT_TEXT_VERSION');
+});
+check('SPEC-012: contact callbacks carry type and slot, fit in 64 bytes, and parse back', () => {
+  const make = requireFn('cb');
+  const parse = requireFn('parseBookingCallback');
+  const far = '2099-12-31T23:45:00.000Z';
+  for (const [kind, p, step] of [['contact_yes', 'cy', 'contact_yes'], ['contact_no', 'cn', 'contact_no'], ['confirm_contact', 'cc', 'confirm_contact']]) {
+    eq(make(kind, 'limpieza', S1), `bk:${p}:limpieza:${code(S1)}`, kind);
+    for (const t of BOOKABLE_T) {
+      const d = make(kind, t, far);
+      if (Buffer.byteLength(d) > 64) throw new Error(`${d} is too long`);
+    }
+    eq(parse(`bk:${p}:limpieza:${code(S1)}`), { step, type: 'limpieza', start: S1 }, `parse ${p}`);
+    eq(parse(`bk:${p}:blanqueamiento:${code(S1)}`).step, 'malformed', `${p} with a request-only type`);
+    eq(parse(`bk:${p}:limpieza`).step, 'malformed', `${p} without a slot`);
+  }
+});
+
+check('SPEC-012: validName (D8: not empty, at most 60 characters)', () => {
+  const f = requireFn('validName');
+  eq(f('  Juan García  '), 'Juan García', 'trimmed');
+  eq(f('Dolores Fuertes de Barriga'), 'Dolores Fuertes de Barriga', 'a name that looks like a symptom');
+  eq(f(''), null, 'empty');
+  eq(f('   '), null, 'only spaces');
+  eq(f('a'.repeat(60)), 'a'.repeat(60), '60 characters');
+  eq(f('a'.repeat(61)), null, '61 characters');
+  eq(f(null), null, 'no text');
+});
+check('SPEC-012: cleanPhone and validPhone (D8, O3: clean, + only first, 9–15)', () => {
+  const c = requireFn('cleanPhone');
+  const f = requireFn('validPhone');
+  eq(c(' 612 345 678 '), '612345678', 'spaces');
+  eq(c('+34 612-345-678'), '+34612345678', 'dashes');
+  eq(c('(612) 345.678'), '612345678', 'brackets and dots');
+  eq(f('612 345 678'), '612345678', 'with spaces');
+  eq(f('+34 612 34 56 78'), '+34612345678', 'international');
+  eq(f('612345678'), '612345678', '9 digits');
+  eq(f('+12345678901234'), '+12345678901234', '15 characters');
+  eq(f('+123456789012345'), null, '16 characters');
+  eq(f('61234567'), null, '8 digits');
+  eq(f('612a45678'), null, 'a letter');
+  eq(f('6+12345678'), null, '+ not first');
+  eq(f('++612345678'), null, 'two +');
+  eq(f(''), null, 'empty');
+  eq(f('[TELEFONO]'), null, 'a placeholder');
+});
+check('SPEC-012: contactInput (PC7–PC9: store, retry twice, give up at the third)', () => {
+  const f = requireFn('contactInput');
+  eq(f({ step: 'name', attempts: 0 }, '  Juan García '), { action: 'store', field: 'name', value: 'Juan García', attempts: 0 }, 'a good name');
+  eq(f({ step: 'phone', attempts: 0 }, '612 345 678'), { action: 'store', field: 'phone', value: '612345678', attempts: 0 }, 'a good phone');
+  eq(f({ step: 'name', attempts: 0 }, ''), { action: 'retry', field: 'name', value: null, attempts: 1 }, 'first bad name');
+  eq(f({ step: 'name', attempts: 1 }, 'a'.repeat(61)), { action: 'retry', field: 'name', value: null, attempts: 2 }, 'second bad name');
+  eq(f({ step: 'name', attempts: 2 }, ''), { action: 'give_up', field: 'name', value: null, attempts: 3 }, 'third bad name');
+  eq(f({ step: 'phone', attempts: 2 }, '123'), { action: 'give_up', field: 'phone', value: null, attempts: 3 }, 'third bad phone');
+  eq(f({ step: 'phone', attempts: 1 }, '+34 612 345 678'), { action: 'store', field: 'phone', value: '+34612345678', attempts: 1 }, 'good after one failure');
+});
+
+const CONTACT = (field, value, attempts) => ({ field, value, attempts });
+const ctext = (text, pending) => ({ kind: 'contact_text', text, contact: pending, type: 'limpieza', start: S1 });
+const CONTACT_PREPARE_CASES = [
+  // W5 fix 1 (human, 2026-12-01): «No, sin datos» also closes a step left open in the middle (contact_drop).
+  ['«No, sin datos» → the anonymous confirmation, and the step is closed (PC2)', bk(`bk:cn:limpieza:${code(S1)}`), null, P('confirm', 'contact_drop', { type: 'limpieza', start: S1 })],
+  ['«Sí, darlos» → open the step (PC3)', bk(`bk:cy:limpieza:${code(S1)}`), null, P('contact_start', 'contact_start', { type: 'limpieza', start: S1 })],
+  ['«Confirmar» with contact → book with contact (PC11)', bk(`bk:cc:limpieza:${code(S1)}`), null, P('book_contact', 'book_contact', { type: 'limpieza', start: S1 })],
+  ['a good name → store it', ctext('Juan García', { step: 'name', attempts: 0 }), null,
+    P('contact_store', 'contact_step', { type: 'limpieza', start: S1, contact: CONTACT('name', 'Juan García', 0) })],
+  ['a good phone → store it', ctext('612-345-678', { step: 'phone', attempts: 0 }), null,
+    P('contact_store', 'contact_step', { type: 'limpieza', start: S1, contact: CONTACT('phone', '612345678', 0) })],
+  ['a bad phone → count the attempt', ctext('12', { step: 'phone', attempts: 0 }), null,
+    P('contact_retry', 'contact_step', { type: 'limpieza', start: S1, contact: CONTACT('phone', null, 1) })],
+  ['a third bad name → drop the step', ctext('', { step: 'name', attempts: 2 }), null,
+    P('contact_give_up', 'contact_drop', { type: 'limpieza', start: S1, contact: CONTACT('name', null, 3) })],
+];
+check('SPEC-012: prepare, the contact steps', () => {
+  const prepare = requireFn('prepare');
+  const wrong = [];
+  for (const [name, route, phrase, expected] of CONTACT_PREPARE_CASES) {
+    let got;
+    try { got = prepare(route, phrase, NOW); } catch (e) { got = `throws: ${e.message}`; }
+    if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`  ${name}\n    expected ${JSON.stringify(expected)}\n    got      ${JSON.stringify(got)}`);
+  }
+  if (wrong.length) throw new Error(`${wrong.length}/${CONTACT_PREPARE_CASES.length} cases wrong:\n${wrong.join('\n')}`);
+});
+check('SPEC-012: every contact step needs consent in force (PC5)', () => {
+  const prepare = requireFn('prepare');
+  for (const [name, route] of CONTACT_PREPARE_CASES) {
+    let threw = false;
+    try { prepare(route, null, NOW, false); } catch (e) { threw = true; }
+    if (!threw) throw new Error(`${name}: did not refuse without consent`);
+  }
+});
+
+const SIN_DATOS = [btn(LABELS.sinDatos, `bk:cn:limpieza:${code(S1)}`)];
+const CONFIRM_ANON = fill(T.CONFIRM, { tipo: 'una limpieza', ...FECHA });
+const CONTACT_COMPOSE_CASES = [
+  ['slot → the offer (PC1)', P('contact_offer', 'none', { type: 'limpieza', start: S1 }), {},
+    C(T.CONTACT_OFFER, [[btn(LABELS.darDatos, `bk:cy:limpieza:${code(S1)}`)], SIN_DATOS, [btn(LABELS.otroHueco, 'bk:r:limpieza')]])],
+  ['step opened → ask the name (PC3)', P('contact_start', 'contact_start', { type: 'limpieza', start: S1 }), { contact: { result: 'started' } },
+    C(T.ASK_NAME, [SIN_DATOS])],
+  ['name stored → ask the phone (PC8)', P('contact_store', 'contact_step', { type: 'limpieza', start: S1, contact: CONTACT('name', 'Juan García', 0) }),
+    { contact: { result: 'stored' } }, C(T.ASK_PHONE, [SIN_DATOS])],
+  ['phone stored → confirmation with the contact line (PC8)', P('contact_store', 'contact_step', { type: 'limpieza', start: S1, contact: CONTACT('phone', '612345678', 0) }),
+    { contact: { result: 'ready', name: 'Juan García', phone: '612345678' } },
+    C(`${CONFIRM_ANON}\n\n${fill(T.CONTACT_LINE, { nombre: 'Juan García', telefono: '612345678' })}`,
+      [[btn(LABELS.confirmar, `bk:cc:limpieza:${code(S1)}`)], [btn(LABELS.otroHueco, 'bk:r:limpieza')]])],
+  ['bad name → retry (PC9)', P('contact_retry', 'contact_step', { type: 'limpieza', start: S1, contact: CONTACT('name', null, 1) }),
+    { contact: { result: 'retry' } }, C(T.RETRY_NAME, [SIN_DATOS])],
+  ['bad phone → retry (PC9)', P('contact_retry', 'contact_step', { type: 'limpieza', start: S1, contact: CONTACT('phone', null, 2) }),
+    { contact: { result: 'retry' } }, C(T.RETRY_PHONE, [SIN_DATOS])],
+  ['«No, sin datos» after closing the step → the anonymous confirmation (PC2)', P('confirm', 'contact_drop', { type: 'limpieza', start: S1 }), { contact: { result: 'dropped' } },
+    C(CONFIRM_ANON, [[btn(LABELS.confirmar, `bk:c:limpieza:${code(S1)}`)], [btn(LABELS.otroHueco, 'bk:r:limpieza')]])],
+  ['third failure → the anonymous confirmation (PC9)', P('contact_give_up', 'contact_drop', { type: 'limpieza', start: S1, contact: CONTACT('phone', null, 3) }),
+    { contact: { result: 'dropped' } },
+    C(`${T.CONTACT_GAVE_UP}\n\n${CONFIRM_ANON}`, [[btn(LABELS.confirmar, `bk:c:limpieza:${code(S1)}`)], [btn(LABELS.otroHueco, 'bk:r:limpieza')]])],
+  ['booked with contact → as booked (PC11)', P('book_contact', 'book_contact', { type: 'limpieza', start: S1 }),
+    { book: { result: 'booked', reason: null, starts_at: S1, ends_at: end(S1, 45), next_slots: null, my_next: null } },
+    C(`${fill(T.BOOKED, { tipo: 'una limpieza', ...FECHA })}\n\n${T.REMINDER_OFFER}`,
+      [[btn(LABELS.siRecuerda, `bk:ry:${code(S1)}`)], [btn(LABELS.noGracias, `bk:rn:${code(S1)}`)], ...CHANGE_ROWS(S1)])],
+  ['booked with contact, slot taken → next slots, no contact kept (PC11)', P('book_contact', 'book_contact', { type: 'limpieza', start: S1 }),
+    { book: { result: 'taken', reason: null, next_slots: [slot(S2), slot(S3)], my_next: null } },
+    C(T.TAKEN, SLOT_ROWS('limpieza', [THREE[1], THREE[2]]))],
+  ['a Neon failure in a contact step → D7', P('contact_store', 'contact_step', { type: 'limpieza', start: S1, contact: CONTACT('name', 'Juan García', 0) }),
+    { failed: true }, C(T.ERROR, [RECEPCION])],
+];
+check('SPEC-012: compose, the contact steps', () => {
+  const compose = requireFn('compose');
+  const wrong = [];
+  for (const [name, prep, db, expected] of CONTACT_COMPOSE_CASES) {
+    let got;
+    try { got = compose(prep, db, NOW); } catch (e) { got = `throws: ${e.message}`; }
+    if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`  ${name}\n    expected ${JSON.stringify(expected)}\n    got      ${JSON.stringify(got)}`);
+  }
+  if (wrong.length) throw new Error(`${wrong.length}/${CONTACT_COMPOSE_CASES.length} cases wrong:\n${wrong.join('\n')}`);
+});
+check('SPEC-012: the group texts (PC12, PC14, PC15: C- code; no name or phone on move or cancel)', () => {
+  eq(requireFn('groupContactText')({ code: 'C-7KQ3', start: S1, name: 'Juan García', phone: '612345678' }),
+    '[C-7KQ3] Cita 07/12 09:00 · Juan García · 612345678', 'contact');
+  eq(requireFn('groupMovedText')('C-7KQ3', S3), '[C-7KQ3] Cita movida al 08/12 a las 09:00.', 'moved');
+  eq(requireFn('groupCancelledText')('C-7KQ3'), '[C-7KQ3] Cita anulada.', 'cancelled');
+});
+check('SPEC-012: the patient never reads a C- code, and the offer explains the deletion', () => {
+  for (const [name, prep, db] of CONTACT_COMPOSE_CASES) {
+    const out = requireFn('compose')(prep, db, NOW);
+    if (/\bC-[A-Z2-9]{4}\b/.test(out.text)) throw new Error(`${name} shows a C- code`);
+  }
+  if (!/cifrados 7 días/.test(T.CONTACT_OFFER) || !/\/privacidad/.test(T.CONTACT_OFFER)) throw new Error('offer text');
+});
+
 // n8n drops a whole-keyboard expression (fixedCollection), so A sends with «Responder reserva (1)»…«(6)»:
 // every booking keyboard must have 1 to 6 rows of exactly one button each.
 check('every composed keyboard has 1–6 rows of exactly one button', () => {
   const compose = requireFn('compose');
   const k = requireFn('toTelegramKeyboard');
   const wrong = [];
-  for (const [name, prep, db] of [...COMPOSE_CASES, ...CHANGE_COMPOSE_CASES, ...REM_COMPOSE_CASES]) {
+  for (const [name, prep, db] of [...COMPOSE_CASES, ...CHANGE_COMPOSE_CASES, ...REM_COMPOSE_CASES, ...CONTACT_COMPOSE_CASES]) {
     let rows;
     try { rows = compose(prep, db, NOW).rows; } catch (e) { wrong.push(`${name}: ${e.message}`); continue; }
     if (rows.length < 1 || rows.length > 6) wrong.push(`${name}: ${rows.length} rows`);

@@ -93,6 +93,8 @@ function classifyUpdate(update) {
       messageId: gm && gm.message_id !== undefined ? gm.message_id : null,
       replyToMessageId: reply ? reply.message_id : null,
       replyToBot: !!(reply && reply.from && reply.from.is_bot),
+      // SPEC-012 PC12b: only the first 12 characters, enough to see «[C-…]», never a contact name.
+      replyToText: reply && typeof reply.text === 'string' ? reply.text.slice(0, 12) : null,
       text: !cq && typeof gm.text === 'string' ? gm.text : null,
       callbackData: cq ? cq.data : null,
       callbackQueryId: cq && cq.id !== undefined ? cq.id : null,
@@ -151,6 +153,18 @@ function detectComplaintPhrase(text) {
   return COMPLAINT_WORDS.test(t) && !COMPLAINT_BLOCKERS.some((re) => re.test(t));
 }
 
+// --- SPEC-012 PC6 (O2, refined by the human 2026-12-01): in a contact step, a text is an urgency when the
+// detector says severe, or urgent with a first-person report («reported_state» or a first-person mark in the
+// text). «Dolores García» (urgent, doubt, no mark) is a name; «me duele mucho la muela» is an urgency. ---
+const FIRST_PERSON = /\b(?:me|mi|mis|tengo|estoy|llevo|noto)\b/;
+function contactUrgent(urgency, question) {
+  const level = urgency && urgency.urgency_level;
+  if (level === 'severe') return true;
+  if (level !== 'urgent') return false;
+  const matched = Array.isArray(urgency.matched) ? urgency.matched : [];
+  return matched.includes('reported_state') || FIRST_PERSON.test(normalizeComplaintText(question));
+}
+
 // --- SPEC-008 MC10: the only booking buttons allowed without consent (one start code each) ---
 const CANCEL_WITHOUT_CONSENT = /^bk:(?:a|ac|v):[0-9a-z]{1,8}$/;
 
@@ -173,7 +187,8 @@ function formatDate(decidedAt) {
 // consent: the row from consent_get ({} when there is none); lookupFailed: the lookup errored.
 // SPEC-010: question is the pseudonymized text (for the complaint phrases); handoffAwaiting says whether a
 // handoff of this patient waits for the text for reception (from the consent lookup).
-function decide({ route, urgency, consent, lookupFailed, question = null, handoffAwaiting = false }) {
+// SPEC-012: contactPending is the patient's valid contact step ({ step, attempts, type, start }) or null.
+function decide({ route, urgency, consent, lookupFailed, question = null, handoffAwaiting = false, contactPending = null }) {
   const reply = (text, keyboard) => ({ action: 'reply', text, keyboard });
   const notice = reply(FIRST_NOTICE, 'consent'); // C28
   const inForce = !lookupFailed && isConsentInForce(consent);
@@ -183,6 +198,12 @@ function decide({ route, urgency, consent, lookupFailed, question = null, handof
   const handoff = (step, reason, extra = {}) => ({ action: 'handoff', text: null, keyboard: null, step, reason, ...extra });
   if (kind === 'group') throw new Error('decide(): a group update has its own branch (SPEC-010 RH12)');
   if (kind === 'text') {
+    // SPEC-012 PC6: a text while a contact step waits is the field (read raw on the booking path), unless
+    // it is an urgency (O2): then the urgency is answered and the step dropped. No complaint, no B.
+    if (inForce && contactPending) {
+      if (contactUrgent(urgency, question)) return { action: 'reply', text: urgency.text, keyboard: 'handoff', contact: 'drop' };
+      return { action: 'booking', text: null, keyboard: null, consent: true, contact: 'text' };
+    }
     // SPEC-010 RH4, RH5: the text a handoff waits for goes to reception (an urgency is answered first).
     if (inForce && handoffAwaiting) return handoff('text', null, { urgent });
     // SPEC-010 RH13–RH15: a complaint phrase opens the /queja confirmation; an urgency always wins.

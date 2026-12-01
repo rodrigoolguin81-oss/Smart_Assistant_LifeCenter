@@ -399,14 +399,17 @@ check('SPEC-010: parseCallback — handoff:a/u/p/q, hs, hn, rt', () => {
 const gmsg = (o) => ({ update_id: 3, message: { message_id: 50, from: { id: 777001, first_name: 'Recepción' }, chat: { id: -1001234567890, type: 'supergroup', title: 'LifeCenter Recepción' }, date: 0, text: 'hola', ...o } });
 check('SPEC-010: classifyUpdate — any non-private chat is a group update, with no sender id (RH12, A3)', () => {
   const c = requireFn('classifyUpdate');
-  eq(c(gmsg({})), { kind: 'group', chatId: '-1001234567890', messageId: 50, replyToMessageId: null, replyToBot: false, text: 'hola', callbackData: null, callbackQueryId: null }, 'a staff message');
+  eq(c(gmsg({})), { kind: 'group', chatId: '-1001234567890', messageId: 50, replyToMessageId: null, replyToBot: false, replyToText: null, text: 'hola', callbackData: null, callbackQueryId: null }, 'a staff message');
   eq(c(gmsg({ text: 'Sí, aceptamos Sanitas.', reply_to_message: { message_id: 41, from: { id: 5, is_bot: true } } })),
-    { kind: 'group', chatId: '-1001234567890', messageId: 50, replyToMessageId: 41, replyToBot: true, text: 'Sí, aceptamos Sanitas.', callbackData: null, callbackQueryId: null }, 'a reply to the bot');
+    { kind: 'group', chatId: '-1001234567890', messageId: 50, replyToMessageId: 41, replyToBot: true, replyToText: null, text: 'Sí, aceptamos Sanitas.', callbackData: null, callbackQueryId: null }, 'a reply to the bot');
+  // SPEC-012 PC12b: only the first 12 characters of the replied message, so a contact message's name never travels.
+  eq(c(gmsg({ text: 'ok', reply_to_message: { message_id: 42, from: { id: 5, is_bot: true }, text: '[C-7KQ3] Cita 07/12 09:00 · Juan García · 612345678' } })).replyToText,
+    '[C-7KQ3] Cit', 'a reply to a contact message');
   eq(c(gmsg({ text: undefined, sticker: { file_id: 'x' }, reply_to_message: { message_id: 41, from: { id: 5, is_bot: true } } })).text, null, 'a sticker as reply');
   eq(c(gmsg({ text: '/start' })).kind, 'group', 'a command in a group is a group update');
   eq(c(gmsg({ text: 'Acepto', chat: { id: -400, type: 'group' } })).kind, 'group', 'a basic group');
   eq(c({ update_id: 4, callback_query: { id: 'cq-9', from: { id: 777001 }, data: 'hc:R-7KQ3', message: { message_id: 52, chat: { id: -1001234567890, type: 'supergroup' } } } }),
-    { kind: 'group', chatId: '-1001234567890', messageId: 52, replyToMessageId: null, replyToBot: false, text: null, callbackData: 'hc:R-7KQ3', callbackQueryId: 'cq-9' }, '«Cerrar»');
+    { kind: 'group', chatId: '-1001234567890', messageId: 52, replyToMessageId: null, replyToBot: false, replyToText: null, text: null, callbackData: 'hc:R-7KQ3', callbackQueryId: 'cq-9' }, '«Cerrar»');
   const g = c(gmsg({}));
   if ('fromId' in g) throw new Error('a group update must not carry the sender id');
   eq(c(msg('hola')).kind, 'text', 'a private chat is unchanged');
@@ -455,6 +458,43 @@ const HANDOFF_CASES = [
   ['👎 with consent → rating down', { route: r10('rating', { value: 'down' }), urgency: null, consent: accepted() }, { action: 'rating', text: null, keyboard: null, value: 'down' }],
   ['👍 without consent → the notice, nothing counted (RH18)', { route: r10('rating', { value: 'up' }), urgency: null, consent: {} }, NOTICE],
 ];
+// SPEC-012 PC6: a text while a contact step waits goes to the booking path (its raw text is read there),
+// with no complaint phrase and no call to B. contactPending comes from the consent lookup, like handoffAwaiting.
+const PENDING = { step: 'name', attempts: 0, type: 'limpieza', start: '2026-12-07T08:00:00.000Z' };
+// What «Detectar urgencia» returns for a text, built from the real detector (test-only text field).
+const URG = (q) => { const r = U.detectUrgency(q); return { question: q, urgency_level: r.level, matched: r.matched, text: `URGENCIA: ${r.level}` }; };
+const BOOKING_CONTACT = { action: 'booking', text: null, keyboard: null, consent: true, contact: 'text' };
+const CONTACT_CASES = [
+  ['a name while a contact step waits → the booking path', { route: r10('text', { callbackQueryId: null }), urgency: NONE, consent: accepted(), question: '[NOMBRE]', contactPending: PENDING }, BOOKING_CONTACT],
+  ['a phone while a contact step waits → the booking path', { route: r10('text', { callbackQueryId: null }), urgency: NONE, consent: accepted(), question: '[TELEFONO]', contactPending: { ...PENDING, step: 'phone' } }, BOOKING_CONTACT],
+  ['a complaint phrase in a contact step → still the field, no complaint', { route: r10('text', { callbackQueryId: null }), urgency: NONE, consent: accepted(), question: 'quiero poner una queja', contactPending: PENDING }, BOOKING_CONTACT],
+  ['a severe sign in a contact step → the urgency, and the step is dropped (O2)', { route: r10('text', { callbackQueryId: null }), urgency: SEVERE, consent: accepted(), question: 'no puedo respirar', contactPending: PENDING },
+    { action: 'reply', text: SEVERE.text, keyboard: 'handoff', contact: 'drop' }],
+  // O2 as refined on 2026-12-01, with the real detector's output (urgencias.js does not change).
+  ['«Dolores García» (urgent, doubt, no first-person mark) → the name', { route: r10('text', { callbackQueryId: null }), urgency: URG('Dolores García'), consent: accepted(), question: 'Dolores García', contactPending: PENDING }, BOOKING_CONTACT],
+  ['«me duele mucho la muela» (urgent, doubt, «me») → the urgency, step dropped', { route: r10('text', { callbackQueryId: null }), urgency: URG('me duele mucho la muela'), consent: accepted(), question: 'me duele mucho la muela', contactPending: PENDING },
+    { action: 'reply', text: URG('me duele mucho la muela').text, keyboard: 'handoff', contact: 'drop' }],
+  ['«tengo la cara hinchada» (urgent, reported_state) → the urgency', { route: r10('text', { callbackQueryId: null }), urgency: URG('tengo la cara hinchada'), consent: accepted(), question: 'tengo la cara hinchada', contactPending: { ...PENDING, step: 'phone' } },
+    { action: 'reply', text: URG('tengo la cara hinchada').text, keyboard: 'handoff', contact: 'drop' }],
+  ['«no puedo respirar bien» (severe, real detector) → the urgency', { route: r10('text', { callbackQueryId: null }), urgency: URG('no puedo respirar bien'), consent: accepted(), question: 'no puedo respirar bien', contactPending: PENDING },
+    { action: 'reply', text: URG('no puedo respirar bien').text, keyboard: 'handoff', contact: 'drop' }],
+  ['the contact step wins over a handoff waiting', { route: r10('text', { callbackQueryId: null }), urgency: NONE, consent: accepted(), question: '[NOMBRE]', contactPending: PENDING, handoffAwaiting: true }, BOOKING_CONTACT],
+  ['no step → a text goes to B, unchanged', { route: r10('text', { callbackQueryId: null }), urgency: NONE, consent: accepted(), question: '¿cuánto cuesta una limpieza?', contactPending: null }, { action: 'core', text: null, keyboard: null }],
+  ['a sticker in a contact step → the text-only reply, unchanged', { route: r10('other', { callbackQueryId: null }), urgency: null, consent: accepted(), contactPending: PENDING }, { action: 'reply', text: SPEC_TEXT_ONLY, keyboard: 'none' }],
+  ['a contact step without consent in force → ignored, the notice', { route: r10('text', { callbackQueryId: null }), urgency: NONE, consent: {}, question: '[NOMBRE]', contactPending: PENDING }, NOTICE],
+];
+check('SPEC-012: decide — the contact step (PC6)', () => {
+  const decide = requireFn('decide');
+  const wrong = [];
+  for (const [name, input, expected] of CONTACT_CASES) {
+    let got;
+    try { got = decide(input); } catch (e) { got = `throws: ${e.message}`; }
+    if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`  ${name}\n    expected ${JSON.stringify(expected)}\n    got      ${JSON.stringify(got)}`);
+  }
+  if (wrong.length) throw new Error(`${wrong.length}/${CONTACT_CASES.length} cases wrong:\n${wrong.join('\n')}`);
+});
+check('SPEC-012: SPEC-006 is untouched (version and notices)', () => eq(M.CONSENT_TEXT_VERSION, '1', 'CONSENT_TEXT_VERSION'));
+
 check('SPEC-010: decide — handoff, complaint, rating', () => {
   const decide = requireFn('decide');
   const wrong = [];
